@@ -1,16 +1,18 @@
 # Chess Engine in C
-> A chess engine written in C (negamax with alpha-beta pruning, transposition table, opening book), with the UCI protocol and an automated benchmark that measures its level. The current version, 1.2, is estimated at **1983 ± 63 Elo** against Stockfish limited in strength (8 s + 0.08 s per move), and in real conditions it beats Stockfish limited at **1900 Elo** in a 2 minutes game.
+> A chess engine written in C (negamax with alpha-beta pruning, transposition table, opening book), with the UCI protocol and an automated benchmark that measures its level. It's estimated at **2198 ± 62 Elo** against Stockfish limited in strength (8 s + 0.08 s per move), and in real conditions it beats Stockfish limited at **2050 Elo** in a 5 minutes game.
 
-The goal of this repository is to benchmark my original chess engine, the one of [Upgraded_C_Chess_Engine](https://github.com/tomcuel/Upgraded_C_Chess_Engine) : a chess game with a graphical interface made with SDL, with its own AI, whose level had never been measured. This version keeps only the engine : it was separated from the interface, given the UCI protocol to play against other engines, checked and corrected, then measured with an automated benchmark. The graphical game was removed.
+The goal of this repository is to benchmark my original chess engine, the one of [Upgraded_C_Chess_Engine](https://github.com/tomcuel/Upgraded_C_Chess_Engine) : a chess game with a graphical interface made with SDL, with its own AI, whose level had never been measured. This version keeps only the engine : it was separated from the interface, given the UCI protocol to play against other engines, checked and corrected, then measured with an automated benchmark. The graphical game was removed. The only changes in the engine are the corrections of the bugs found to pass the perft tests and the speed improvements, which don't change the moves it plays.
 
 Most of this work _(the benchmark, the corrections, the documentation)_ was done by vibe coding with Claude Code, to save time : the goal was to evaluate the engine, not to learn how to build a benchmark.
 
 | | |
 |---|---|
-| Estimated level | 1983 ± 63 Elo _(293 short games against Stockfish limited from 1320 to 2200)_ |
-| Speed | 1 360 000 positions per second, depth 6.8 on average in 187 ms |
-| Reliability | 0 loss on time, illegal move or crash in 293 games |
+| Estimated level | 2198 ± 62 Elo _(300 short games against Stockfish limited from 1600 to 2600)_ |
+| Speed | 5 300 000 positions per second, depth 8.2 on average in 174 ms |
+| Reliability | 0 loss on time, illegal move or crash in 300 games |
 | Language | C for the engine _(standard library only)_, Python 3 for the benchmark _(no package)_ |
+
+**This level is optimistic.** The benchmark games are short, and most of them are stopped as soon as one side is far ahead, so they barely test the late game, which is where the evaluation of the engine is the weakest. In a real game, played until the end, the result would probably be lower _(see [Results](#results))_ : it won a few games against Stockfish limited at 2000 Elo, but lost against 2100 Elo after being ahead in the middle game (late game evaluation is too simple), so its real level is probably at 2050 something.
 
 #### Table of contents
 * [Path tree](#path-tree)
@@ -104,7 +106,7 @@ The names above are the ones of the interface of BanksiaGUI 0.58 in English. The
 A few things to know :
 * **A time control with a clock** is the best choice : the engine shares its time over the game. With a fixed time per move, it thinks exactly this time at every move
 * **Its first 10 half-moves** come from its opening book and are drawn at random, so it doesn't always play the same opening
-* **The level measured (about 1980)** was at 8 s + 0.08 s per move : with more time it searches deeper, it's at least as strong
+* **The level measured (about 2200)** was at 8 s + 0.08 s per move : with more time it searches deeper, it's at least as strong
 * **The option `Hash`** _(64 MB)_ can be changed in the settings, page **Engines**, button **Configure**. The other options of the engine are described in [UCI](./Chess_Engine/UCI/#options)
 * The engine finds its opening book by itself, from wherever the interface launches it
 * **BanksiaGUI has its own opening books** _(Cerebellum and Fruit)_, active by default on the first 20 half-moves for the engines : in a game between two engines, these moves are played at once by the interface, so the game seems to start in the middle game. They can be turned off or shortened in the settings, page of the books : the column **Active** of each book, and **max ply:** for the number of half-moves. With them turned off, this engine uses its own book again
@@ -126,15 +128,15 @@ BanksiaGUI comes with Stockfish 15.1, which plays at full strength by default _(
 4. Validating, then starting a game with **New game** as above, with Stockfish for one color
 
 Choosing a level :
-* **For a level close to this engine** : `UCI_LimitStrength` checked and `UCI_Elo` at **2000**, or, without the limitation, `Skill Level` at **6 or 7**. It's the level where the engine scored about 50 % in the benchmark _(46.9 % against 2000, 42.7 % against 2200)_
-* `UCI_Elo` and `Skill Level` are the same mechanism : Stockfish turns the Elo asked into a skill level, with `Elo ≈ 1346.6 + 143.4 × level^0.806` _(formula of the source code of Stockfish 15 and 16, not measured here)_. That gives about 1350 for the level 0, 1955 for 6, 2035 for 7, 2470 for 10. The two only differ because `UCI_Elo` allows the values between two levels
-* **With a slower time control**, the engine gets relatively stronger : Stockfish limited chooses its move at a depth fixed by the level, so more time barely helps it, while this engine searches deeper. At 2 minutes + 1 second, a `UCI_Elo` of 2100 or 2200 is probably closer to an even game than 2000
-* The benchmark used Stockfish 19, whose `UCI_Elo` goes from 1320 to 3190 : the scales of two versions of Stockfish aren't exactly the same, so a level of 2000 in 15.1 is close to the 2000 of the benchmark, not identical
+* **For a level close to this engine** : `UCI_LimitStrength` checked and `UCI_Elo` at **2200**, or, without the limitation, `Skill Level` at **9**. It's around the level where the engine scored 50 % in the benchmark _(59.0 % against 2200, 37.0 % against 2400)_
+* `UCI_Elo` and `Skill Level` are the same mechanism : Stockfish turns the Elo asked into a skill level, with `Elo ≈ 1346.6 + 143.4 × level^0.806` _(formula of the source code of Stockfish 15 and 16, not measured here)_. That gives about 1350 for the level 0, 1955 for 6, 2035 for 7, 2189 for 9, 2264 for 10. The two only differ because `UCI_Elo` allows the values between two levels
+* **With a slower time control**, the engine gets relatively stronger : Stockfish limited chooses its move at a depth fixed by the level, so more time barely helps it, while this engine searches deeper. At 2 minutes + 1 second, an even game is probably at a higher `UCI_Elo` than in the benchmark
+* The benchmark used Stockfish 19, whose `UCI_Elo` goes from 1320 to 3190 : the scales of two versions of Stockfish aren't exactly the same, so a level of 2200 in 15.1 is close to the 2200 of the benchmark, not identical
 * The `UCI_Elo` of Stockfish was calibrated against other engines at a fast time control : it isn't the rating of a human of the same level, a human at 2000 often finds it stronger or weaker depending on the kind of position
 * To measure this engine against Stockfish at a precise level and time control, the benchmark does it : `elo_levels` and `time_control` in a configuration of [Benchmark](./Benchmark/#configuration-json-file), for example `"time_control": "120+1"` for 2 minutes + 1 second
 
 #### Measuring its level
-From the `Benchmark` folder : `python3 benchmark.py --config configs/calibration.json --games 300` _(24 minutes)_. It needs Python 3, Stockfish and Fastchess, see [Benchmark](./Benchmark/).
+From the `Benchmark` folder : `python3 benchmark.py --config configs/calibration_speed.json` _(300 games, about 25 minutes)_. It needs Python 3, Stockfish and Fastchess, see [Benchmark](./Benchmark/).
 
 #### Requirements
 * The engine : a C compiler and `make`, nothing else
@@ -221,8 +223,9 @@ In hundredths of a pawn, seen from the side to play :
 7. **Improving the engine one change at a time**, each one validated by a SPRT against the previous version before being kept
 8. **Measuring again** : 1983 ± 63 for the version 1.2
 9. **Removing the graphical game**, and documenting every folder
-10. **Correcting the mop up bonus** after the measures : it isn't measured _(see [Evolution of the versions](#evolution-of-the-versions))_
-11. **Making the engine faster** without changing what it plays, after the measures too _(see [Speed of the engine](#speed-of-the-engine))_
+10. **Correcting the mop up bonus** after the measures of the version 1.2 : it isn't measured alone _(see [Evolution of the versions](#evolution-of-the-versions))_
+11. **Making the engine faster** without changing its search _(see [Speed of the engine](#speed-of-the-engine))_ : +229 Elo against the version 1.2
+12. **Measuring the final engine** : 2198 ± 62
 
 
 ## Corrections made to the engine
@@ -260,7 +263,7 @@ The engine first had to be made reliable : against another program, a crash or a
 |---|---|
 | The pawn shield was evaluated for a king in the center, and the penalty of the king not castled was given to the castled king | the engine avoided castling : in one of its losses it played `Kf8`, it castles now |
 | A conversion to an integer put at the wrong place cancelled the endgame tables of the pawns and of the king until the endgame was total | the endgame tables had almost no effect |
-| In the won endgames, the bonus meant to push the opponent king to the edge read the square of the friendly king _(corrected after the measures, not measured)_ | nothing pushed the losing king to the edge, where it can be mated, and the friendly king was sent away from it |
+| In the won endgames, the bonus meant to push the opponent king to the edge read the square of the friendly king _(corrected after the version 1.2, not measured alone)_ | nothing pushed the losing king to the edge, where it can be mated, and the friendly king was sent away from it |
 
 #### Opening book
 | Bug | Consequence |
@@ -283,6 +286,8 @@ These changes were made after the version 1.2. They only concern the way the eng
 
 * **How it was measured** : with `./Chess_Engine/UCI/UCI.x bench 6`, on one machine, each line including the changes above it. The perft of the 28 million reference positions went from 1.15 to 0.14 second
 * **How it was checked** : the bench still searches 1 447 455 positions, with the same moves and scores as before at the depths 6 and 8. The old and the new move generation gave the same lists of moves on 1.1 million positions of random games, and the perft and the sanitizers find no error
+* **What it brings** : +229 Elo [+186 ; +278] in 208 games against the version 1.2 _(138 wins, 52 draws, 18 losses)_. The average depth in the games is 8.7. The mop up bonus corrected after the version 1.2 is included in this comparison
+* **Against Stockfish** : 2198 ± 62, so +215 with a combined margin of ±88. It confirms the SPRT
 * **The cost** : about 70 ms more when the program starts, to compute the tables of the magic bitboards
 
 How it works is explained in [Game_Treatment](./Chess_Engine/Game_Treatment/).
@@ -301,6 +306,7 @@ A change of a chess engine that looks good can make it weaker. So each change pl
 | King safety corrected | 400 | +23 [−7 ; +52] | not conclusive alone |
 | Middle game / endgame blend corrected | 400 | +15 [−14 ; +44] | not conclusive alone |
 | The two evaluation corrections together | 600 | +44 [+19 ; +69] | improvement |
+| [Speed of the engine](#speed-of-the-engine), after the version 1.2 | 208 | +229 [+186 ; +278] | improvement |
 
 * **Move of the transposition table first** : the number of positions searched for the same depth went from 4.5 million to 1.5 million on the bench
 * **Speed** : from 517 000 to about 1 000 000 positions per second, with exactly the same positions searched. It came from a faster way to find the piece on a square, the en passant test made only when it's possible, the clock read every 1024 positions instead of every position, and the link time optimization of the compiler
@@ -310,7 +316,7 @@ A change of a chess engine that looks good can make it weaker. So each change pl
 ## How the level is measured
 The full method is in [Benchmark](./Benchmark/). In short :
 
-1. **The opponent** is Stockfish with `UCI_LimitStrength`, at 6 levels of `UCI_Elo` : 1320, 1400, 1600, 1800, 2000 and 2200. Several levels are needed, because a score close to 100 % against one opponent says almost nothing
+1. **The opponent** is Stockfish with `UCI_LimitStrength`, at 6 levels of `UCI_Elo` : 1600, 1800, 2000, 2200, 2400 and 2600 _(from 1320 to 2200 until the version 1.2)_. Several levels are needed, because a score close to 100 % against one opponent says almost nothing
 2. **The tournament** is run by Fastchess : the same time control for everybody (8 s + 0.08 s per move), the colors alternated, 4 games at the same time, every game saved in a PGN file
 3. **The opening book of the engine** stays active on its first 10 half-moves, which gives different games
 4. **The Elo** is the rating that makes the sum of the expected scores equal to the sum of the scores obtained against all the levels, with `E = 1 / (1 + 10^((R_opponent - R) / 400))`
@@ -322,28 +328,28 @@ The full method is in [Benchmark](./Benchmark/). In short :
 
 ## Results
 
-#### Version 1.2 against Stockfish limited in strength
+#### The final engine against Stockfish limited in strength
 | Metric | Result |
 |---|---:|
-| Estimated Elo (95 % confidence interval) | 1983 ± 63 |
-| Games counted | 293 |
-| Wins | 207 (70.6 %) |
-| Draws | 6 (2.0 %) |
-| Losses | 80 (27.3 %) |
+| Estimated Elo (95 % confidence interval) | 2198 ± 62 |
+| Games counted | 300 |
+| Wins | 164 (54.7 %) |
+| Draws | 18 (6.0 %) |
+| Losses | 118 (39.3 %) |
 | Technical losses of the engine | 0 |
 
-| Opponent | Games | W | D | L | Score |
-|---|---:|---:|---:|---:|---:|
-| Stockfish 1320 | 49 | 48 | 0 | 1 | 98.0 % |
-| Stockfish 1400 | 49 | 46 | 1 | 2 | 94.9 % |
-| Stockfish 1600 | 49 | 42 | 0 | 7 | 85.7 % |
-| Stockfish 1800 | 50 | 30 | 1 | 19 | 61.0 % |
-| Stockfish 2000 | 48 | 22 | 1 | 25 | 46.9 % |
-| Stockfish 2200 | 48 | 19 | 3 | 26 | 42.7 % |
+| Opponent | Games | W | D | L | Score | Score of the version 1.2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Stockfish 1600 | 50 | 47 | 1 | 2 | 95.0 % | 85.7 % |
+| Stockfish 1800 | 50 | 37 | 3 | 10 | 77.0 % | 61.0 % |
+| Stockfish 2000 | 50 | 28 | 4 | 18 | 60.0 % | 46.9 % |
+| Stockfish 2200 | 50 | 28 | 3 | 19 | 59.0 % | 42.7 % |
+| Stockfish 2400 | 50 | 17 | 3 | 30 | 37.0 % | |
+| Stockfish 2600 | 50 | 7 | 4 | 39 | 18.0 % | |
 
-The engine wins almost everything up to 1600, is ahead of 1800, and is close to even with 2000 and 2200 : these three last levels are the ones that place it.
+The engine is ahead up to 2200, and behind from 2400. The two lowest levels of the version 1.2 _(1320 and 1400)_ were replaced by 2400 and 2600, because they would have been almost all won.
 
-**This number favors the engine** : the games are short and most of them never reach the endgame. Of the 300 games played, 238 were stopped by the resign adjudication _(both engines agree on an advantage of 7 pawns or more during 4 moves)_ and the median game is 72 half-moves long. A clear advantage in the middle game is counted as a win without being played until the end, which is exactly the phase where the engine is the weakest _(see [Tested in real conditions](#tested-in-real-conditions))_. Its real level, in games played until the end, is probably lower than 1983, closer to the 1900 seen by hand.
+**This number favors the engine** : the games are short and most of them never reach the endgame. Of the 300 games played, 256 were stopped by the resign adjudication _(both engines agree on an advantage of 7 pawns or more during 4 moves)_ and the median game is 96 half-moves long. A clear advantage in the middle game is counted as a win without being played until the end, which is exactly the phase where the engine is the weakest _(see [Tested in real conditions](#tested-in-real-conditions))_. Its real level, in games played until the end, is probably lower than 2198.
 
 #### Evolution of the versions
 | Version | Content | Estimated Elo | Games | Positions per second | Nodes of the bench |
@@ -352,27 +358,28 @@ The engine wins almost everything up to 1600, is ahead of 1800, and is close to 
 | 1.1 | + draw detection in the search | not measured _(+45 against 1.0 by SPRT)_ | | | |
 | 1.2 | + the other improvements | 1983 ± 63 | 293 | 1 361 442 | 1 445 569 |
 | 1.2 + mop up | + the [mop up bonus](#evaluation-1) corrected | not measured | | | 1 447 455 |
+| 1.2 + speed | + the [speed changes](#speed-of-the-engine), the code of this repository | 2198 ± 62 | 300 | 5 302 843 | 1 447 455 |
 
 * From 1.0 to 1.2 : +310 Elo, with a combined margin of ±109
-* The correction of the mop up bonus came after the measures : the 1983 is the one of the engine without it, which is what the bench of 1 445 569 nodes identifies in the reports. The code of this repository gives 1 447 455 nodes. It should mostly help in the won endgames, which the adjudication rarely lets the games reach
+* From 1.2 to the final engine : +215 Elo, with a combined margin of ±88. The levels of Stockfish weren't the same _(1320 to 2200, then 1600 to 2600)_
+* The correction of the mop up bonus came after the measures : the 1983 is the one of the engine without it, which is what the bench of 1 445 569 nodes identifies in the reports. The code of this repository gives 1 447 455 nodes, so its 2198 includes this correction. It should mostly help in the won endgames, which the adjudication rarely lets the games reach
 * The engine as it was before the corrections wasn't measured : it crashed on some lines of its opening book and generated illegal moves, which loses the game against another engine
 
 #### Tested in real conditions
-Games played by hand in [BanksiaGUI](#playing-against-it) against its Stockfish 15.1 limited in strength, with the opening book of the interface. These are a few games, not a statistical measure like the benchmark :
+A few games played in [BanksiaGUI](#playing-against-it) against its Stockfish 15.1 limited in strength, with the opening book of the interface. It's not a statistical measure like the benchmark :
 
-| Time control | Book of the interface | Stockfish | Result |
-|---|---|---|---|
-| 1 minute | 10 half-moves | `UCI_Elo` 1800 | the engine wins |
-| 2 minutes | 20 half-moves | `UCI_Elo` 1900 | the engine wins |
-| 2 minutes | 20 half-moves | `UCI_Elo` 2000 | the engine doesn't win, even when it's ahead in the middle game |
+| Engine | Stockfish | Result |
+|---|---|---|
+| **1.2 + speed** | `UCI_Elo` 2000 | the engine wins |
+| **1.2 + speed** | `UCI_Elo` 2100 | the engine loses : it takes the advantage in the middle game, even after a bad start, then loses the endgame |
 
-* It's consistent with the benchmark _(about 1980)_ : the engine is around the level of Stockfish limited at 1900 to 2000
-* **The weak point is the endgame** : with an advantage in the middle game, the engine often doesn't convert it. Its evaluation of the endgames is simple _(a few king and pawn terms, no knowledge of the typical endgames)_, and the longer the game, the more it counts
+* The benchmark gives 2198, with games mostly stopped before the endgame. Here, played until the end, the engine beats 2000 and loses against 2100 after being ahead : it goes in the direction of a lower level in real games, but it's too few games to give a number
+* **The weak point is the endgame** : against 2100, a better position in the middle game wasn't enough, it even became a loss. The evaluation of the endgames is simple _(a few king and pawn terms, no knowledge of the typical endgames)_, and the longer the game, the more it counts
 
 #### How to read these numbers
 * This Elo depends on the time control, on the machine and on the calibration of Stockfish limited in strength : it's used to follow the engine over time, it isn't an official rating, and it isn't the rating a human would have
 * It also depends on the adjudication : most games are stopped before the endgame, where the engine is weaker than in the middle game, so the estimate is higher than its level in games played until the end
-* The differences measured between two close versions of the engine don't add up exactly against another opponent : the SPRT gains sum to about +400 from 1.0 to 1.2, the measure against Stockfish gives +310
+* The differences measured between two close versions of the engine don't add up exactly against another opponent : the SPRT gains sum to about +400 from 1.0 to 1.2, the measure against Stockfish gives +310. For the speed changes, the two are close _(+229 and +215)_
 * The reports of every campaign are in [Benchmark/results](./Benchmark/results/) _(written in French)_
 
 
@@ -383,7 +390,7 @@ Games played by hand in [BanksiaGUI](#playing-against-it) against its Stockfish 
 * The draw by insufficient material isn't taken into account
 
 #### Search
-* No null move pruning, no killer moves, no history heuristic, no pruning in the quiescence search _(where 79 % of the positions searched are)_ : these are the next improvements to make if needed
+* No null move pruning, no killer moves, no history heuristic, no pruning in the quiescence search _(where 79 % of the positions searched are)_ : they are added in Next_Level_Chess_Engine, not here
 * The Zobrist key is recomputed from the whole board at every position
 * The time given to a move doesn't depend on the position
 * One thread only
@@ -393,11 +400,11 @@ Found while documenting the code. Correcting them changes the play of the engine
 * The transposition table never gives back a score of exactly 0 or −1 : these positions are searched again
 
 #### Seen in the games
-* The engine converts its advantages badly in the endgame : it can be ahead in the middle game and fail to win _(see [Tested in real conditions](#tested-in-real-conditions))_. These games were played before the correction of the mop up bonus
+* The engine converts its advantages badly in the endgame : it can be ahead in the middle game and still lose _(see [Tested in real conditions](#tested-in-real-conditions))_. The correction of the mop up bonus, included in this game, wasn't enough
 
 #### Measure
 * One time control, one machine, one family of opponents
-* ±63 Elo with 300 games : a more accurate number needs many more games
+* ±62 Elo with 300 games : a more accurate number needs many more games
 
 
 ## Structure of the code

@@ -103,7 +103,7 @@ A crash or an illegal move loses the game, and a wrong rule changes the level me
 * **Sanitizers** : games of the engine against itself, compiled with the address and undefined behavior sanitizers
 * **Bench** : the search of 10 fixed positions at a fixed depth. Its number of nodes only depends on the code of the engine. If it changes between two versions, the search has changed. If it doesn't, a difference of speed is only a difference of speed
 
-During the campaigns, every loss of the engine on time, by illegal move or by crash is counted and written in the report. The version 1.2 has none in 293 games against Stockfish.
+During the campaigns, every loss of the engine on time, by illegal move or by crash is counted and written in the report. The version 1.2 has none in 293 games against Stockfish, the final engine none in 300.
 
 
 ## Measuring the Elo : gauntlet mode
@@ -200,15 +200,15 @@ Two sources, both in the report :
 #### During the games
 Fastchess saves in the PGN what the engine said for each move _(depth, time, nodes, nodes per second, filling of the hash)_. The averages are made on the moves really searched, the moves of the opening book are counted apart.
 
-| Indicator | Version 1.2 |
-|---|---:|
-| Moves searched | 12 462 |
-| Moves from the book | 604 |
-| Nodes per second | 1 361 442 |
-| Nodes per move | 139 940 |
-| Depth | 6.8 |
-| Time per move | 187 ms |
-| Filling of the hash table | 17.5 % |
+| Indicator | Version 1.2 | Version 1.2 + speed |
+|---|---:|---:|
+| Moves searched | 12 462 | 15 885 |
+| Moves from the book | 604 | 600 |
+| Nodes per second | 1 361 442 | 5 302 843 |
+| Nodes per move | 139 940 | 510 813 |
+| Depth | 6.8 | 8.2 |
+| Time per move | 187 ms | 174 ms |
+| Filling of the hash table | 17.5 % | 54.0 % |
 
 #### With the bench
 The `bench` command of the engine, on 10 fixed positions at depth 6. These counters don't exist in the games.
@@ -223,6 +223,30 @@ The `bench` command of the engine, on 10 fixed positions at depth 6. These count
 
 
 ## Results
+
+#### Elo of the final engine _(version 1.2 + speed)_
+Campaign `calibration_speed` of 2026-12-28, 300 games at 8 s + 0.08 s, same conditions as the version 1.2 except the levels of Stockfish, moved up.
+
+| Metric | Result |
+|---|---:|
+| Estimated Elo (95 % confidence interval) | 2198 ± 62 |
+| Games counted | 300 |
+| Wins | 164 (54.7 %) |
+| Draws | 18 (6.0 %) |
+| Losses | 118 (39.3 %) |
+| Technical losses of the engine | 0 |
+
+| Opponent | Games | W | D | L | Score | Elo difference (95 % interval) |
+|---|---:|---:|---:|---:|---:|---:|
+| SF1600 | 50 | 47 | 1 | 2 | 95.0 % | +512 [+368 ; +∞] |
+| SF1800 | 50 | 37 | 3 | 10 | 77.0 % | +210 [+114 ; +349] |
+| SF2000 | 50 | 28 | 4 | 18 | 60.0 % | +70 [−21 ; +173] |
+| SF2200 | 50 | 28 | 3 | 19 | 59.0 % | +63 [−29 ; +166] |
+| SF2400 | 50 | 17 | 3 | 30 | 37.0 % | −92 [−200 ; −0] |
+| SF2600 | 50 | 7 | 4 | 39 | 18.0 % | −263 [−422 ; −165] |
+
+* Estimated Elo with the white pieces : 2232 ± 88, with the black pieces : 2164 ± 86
+* Endings : 261 adjudications, 26 mates, 13 draws by rule
 
 #### Elo of the version 1.2
 Campaign `calibration_v1.2` of 2026-11-17, 300 games at 8 s + 0.08 s, Apple Silicon, 4 games at the same time.
@@ -249,13 +273,16 @@ Campaign `calibration_v1.2` of 2026-11-17, 300 games at 8 s + 0.08 s, Apple Sili
 * Endings : 238 adjudications, 49 mates, 4 draws by repetition, 2 draws by the 50 moves rule
 * The three levels from 1800 to 2200 are the ones that place the engine : the first three are almost all won
 
-#### Comparison with the version 1.0
+#### Comparison of the versions
 | Campaign | Version | Games | Estimated Elo | Average NPS | Nodes of the bench |
 |---|---|---:|---:|---:|---:|
 | calibration | 1.0 | 118 | 1673 ± 89 | 660 152 | 4 496 502 |
 | calibration_v1.2 | 1.2 | 293 | 1983 ± 63 | 1 361 442 | 1 445 569 |
+| calibration_speed | 1.2 + speed | 300 | 2198 ± 62 | 5 302 843 | 1 447 455 |
 
-The difference is +310 Elo with a combined margin of ±109. The engine searches three times fewer nodes for the same depth, and twice as many nodes per second.
+From 1.0 to 1.2, the difference is +310 Elo with a combined margin of ±109. The engine searches three times fewer nodes for the same depth, and twice as many nodes per second.
+
+From 1.2 to the final engine, it's +215 Elo with a combined margin of ±88 : the same nodes for the same depth, but about four times more nodes per second.
 
 #### SPRT of each change
 Each version contains the previous ones, and played against the previous one.
@@ -270,11 +297,13 @@ Each version contains the previous ones, and played against the previous one.
 | kingshield | speed | king safety corrected | 400 | 162 / 102 / 136 | +23 [−7 ; +52] | not conclusive |
 | pstblend | kingshield | middle game / endgame blend corrected | 400 | 154 / 109 / 137 | +15 [−14 ; +44] | not conclusive |
 | pstblend | speed | the two evaluation corrections together | 600 | 282 / 111 / 207 | +44 [+19 ; +69] | improvement |
+| speed2 | v1.2 | speed of the engine _(array of squares, magic bitboards, legal generation)_ | 208 | 138 / 52 / 18 | +229 [+186 ; +278] | improvement |
 
 * The big gains stopped the test early : 209 games for +132, 274 for +116
 * `matescore` was kept as a correction : nothing shows a regression
 * `kingshield` and `pstblend` weren't conclusive alone, so they were tested together on 600 games. The LLR ended at 2.40 without reaching 2.94 : the verdict comes from the interval, entirely positive
 * The version 1.2 is `pstblend` with its version number changed
+* `speed2` is the code of this repository. It also contains the correction of the mop up bonus, made after the version 1.2
 
 #### How to read these numbers
 * The Elo depends on the time control, on the machine and on the calibration of Stockfish limited in strength : it's used to follow the engine over time, it isn't an official rating
@@ -311,7 +340,8 @@ The relative paths start from the `Benchmark` folder.
 #### Configurations given
 | File | Content |
 |---|---|
-| `calibration.json` | 6 levels from 1320 to 2200, the one used for the results above |
+| `calibration.json` | 6 levels from 1320 to 2200, the one used for the version 1.2 |
+| `calibration_speed.json` | 6 levels from 1600 to 2600, 300 games, the one used for the final engine |
 | `baseline.json` | 5 levels from 1320 to 2000, 200 games |
 | `quick.json` | 20 games at 2 s + 0.02 s, to check that everything works |
 | `sprt.json` | the current engine against `engines/v1.2` |
