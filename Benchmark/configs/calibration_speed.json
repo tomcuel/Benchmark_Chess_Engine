@@ -1,0 +1,33 @@
+{
+  "name": "calibration_speed",
+  "mode": "gauntlet",
+  "games": 300,
+  "time_control": "8+0.08",
+  "concurrency": 4,
+  "bench_depth": 6,
+  "engine": {
+    "name": "CleanedChess",
+    "version": "1.2 + speed",
+    "cmd": "../Chess_Engine/UCI/UCI.x",
+    "options": {
+      "Hash": 64,
+      "OwnBook": true,
+      "BookPlies": 10
+    }
+  },
+  "stockfish": {
+    "cmd": "/opt/homebrew/bin/stockfish",
+    "elo_levels": [
+      1600,
+      1800,
+      2000,
+      2200,
+      2400,
+      2600
+    ],
+    "options": {
+      "Threads": 1,
+      "Hash": 16
+    }
+  }
+}
