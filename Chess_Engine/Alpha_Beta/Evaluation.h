@@ -19,7 +19,6 @@
  * 
  * some arrays to define penalties and bonuses for the different pieces
  * piece_square_tables_evaluation : Function that the score of the piece_square_tables, scoring the positional preferences of the pieces
- * get_pawn_positions : Function to retrieve all indices of set bits in a 64-bit bitboard, returns the indexes of the pawns
  * get_adjacent_file_mask : Function to get the mask of the adjacent files, as described in the get pawn mask function
  * get_pawn_mask : Function to get the mask of the pawns, to see if they are isolated, doubled, blocked, etc.
  * evaluate_pawns : Function that evaluates the positioning of the pawns for a certain color
@@ -40,17 +39,6 @@
 **/
 /////////////////////////////////////////////////////////////////////////////////////
 void piece_square_tables_evaluation(float endgame_white_transition, float endgame_black_transition, int* white_piece_square_tables_score, int* black_piece_square_tables_score);
-
-
-/////////////////////////////////////////////////////////////////////////////////////
-// Function to retrieve all indices of set bits in a 64-bit bitboard, returns the indexes of the pawns
-/**
- * @param pawn_bitboard : the bitboard to get the indexes of the pawns
- * @param nb_pawns : the number of pawns
- * @return the indexes of the pawns in a tab, or NULL if there is an error
-**/
-/////////////////////////////////////////////////////////////////////////////////////
-int* get_pawn_positions(bit_board pawn_bitboard, int nb_pawns);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
@@ -87,7 +75,7 @@ bit_board get_pawn_mask(int pawn_position, bit_board pawn_bitboard, int color);
  * @return the score of the pawns for the color
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-int evaluate_pawns(int color, int nb_pawns, bit_board friendly_pawn_bitboard, bit_board opponent_pawn_bitboard);
+int evaluate_pawns(int color, bit_board friendly_pawn_bitboard, bit_board opponent_pawn_bitboard);
 
 
 /////////////////////////////////////////////////////////////////////////////////////

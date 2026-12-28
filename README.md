@@ -19,6 +19,7 @@ Most of this work _(the benchmark, the corrections, the documentation)_ was done
 * [What the engine does](#what-the-engine-does)
 * [What was done in this version](#what-was-done-in-this-version)
 * [Corrections made to the engine](#corrections-made-to-the-engine)
+* [Speed of the engine](#speed-of-the-engine)
 * [Improvements validated one by one](#improvements-validated-one-by-one)
 * [How the level is measured](#how-the-level-is-measured)
 * [Results](#results)
@@ -178,7 +179,7 @@ From the `Benchmark` folder : `python3 benchmark.py --config configs/calibration
 #### Board and moves
 * **Bitboards** : a position is 14 integers of 64 bits, one bit per square, one integer per type of piece and per color plus one for all the pieces of each color
 * **A move is 16 bits** : starting square, arrival square and a flag _(castle, en passant, pawn moved two squares, promotion)_
-* **Legal move generation** : the attacks of the knights, the kings and the pawns are precomputed, the ones of the rooks and the bishops are walked until the first piece met. Each move is then played and tested : it's kept only if the king isn't in check afterwards
+* **Legal move generation** : the attacks of the knights, the kings and the pawns are precomputed, the ones of the rooks and the bishops are read in tables with magic bitboards. The checks and the pinned pieces are computed once for the position, so only legal moves are generated
 * **Log of the game** : every move with the piece it captured and the castling rights after it. It's what allows undoing a move, and the castling rights and the en passant are read from it
 * **Positions** set from the starting position and a list of moves, or from a FEN
 
@@ -221,6 +222,7 @@ In hundredths of a pawn, seen from the side to play :
 8. **Measuring again** : 1983 ± 63 for the version 1.2
 9. **Removing the graphical game**, and documenting every folder
 10. **Correcting the mop up bonus** after the measures : it isn't measured _(see [Evolution of the versions](#evolution-of-the-versions))_
+11. **Making the engine faster** without changing what it plays, after the measures too _(see [Speed of the engine](#speed-of-the-engine))_
 
 
 ## Corrections made to the engine
@@ -265,6 +267,26 @@ The engine first had to be made reliable : against another program, a crash or a
 |---|---|
 | A line with a move that wasn't understood _(`N1c3`, `Nbxd2`, or a pinned knight)_ gave a random move | a crash of the engine. These lines are skipped now _(20 out of 3556)_ |
 | The book was read and rewritten on the disk during the game | files written at every move, shared by all the engines running at the same time. It's loaded once in memory now |
+
+
+## Speed of the engine
+These changes were made after the version 1.2. They only concern the way the engine handles the board and the moves, not the way it searches : it looks at exactly the same positions and chooses the same moves, about 4.4 times faster.
+
+| Change | Before | Now | Positions per second |
+|---|---|---|---:|
+| _Starting point_ | | | 1 100 000 |
+| En passant tests of `is_case_threatened` | four tests at each call, that could never be true | removed | 1 100 000 |
+| Piece on a square | searched in the bitboards one by one | read in an array of 64 squares, kept up to date by `put_piece` and `remove_piece` | 1 200 000 |
+| Attacks of the rooks and the bishops | walked square by square at each call | read in tables computed once at the start _(magic bitboards)_ | 1 600 000 |
+| Legal moves | almost every move was played, tested for the check, then undone, and the array of moves was allocated each time | the checks and the pinned pieces are computed once for the position, so only legal moves are generated, in an array on the stack | 3 400 000 |
+| Evaluation and move ordering | piece square tables read again for every piece, two more allocations | the score of the knights, bishops, rooks and queens follows each move, no allocation left in the search | 4 850 000 |
+
+* **How it was measured** : with `./Chess_Engine/UCI/UCI.x bench 6`, on one machine, each line including the changes above it. The perft of the 28 million reference positions went from 1.15 to 0.14 second
+* **How it was checked** : the bench still searches 1 447 455 positions, with the same moves and scores as before at the depths 6 and 8. The old and the new move generation gave the same lists of moves on 1.1 million positions of random games, and the perft and the sanitizers find no error
+* **The cost** : about 70 ms more when the program starts, to compute the tables of the magic bitboards
+* **The Elo gained isn't measured yet** : the results below are the ones of the version 1.2, without these changes
+
+How it works is explained in [Game_Treatment](./Chess_Engine/Game_Treatment/).
 
 
 ## Improvements validated one by one
@@ -363,7 +385,7 @@ Games played by hand in [BanksiaGUI](#playing-against-it) against its Stockfish 
 
 #### Search
 * No null move pruning, no killer moves, no history heuristic, no pruning in the quiescence search _(where 79 % of the positions searched are)_ : these are the next improvements to make if needed
-* The array of moves is allocated at every position, and the Zobrist key is recomputed from the whole board
+* The Zobrist key is recomputed from the whole board at every position
 * The time given to a move doesn't depend on the position
 * One thread only
 

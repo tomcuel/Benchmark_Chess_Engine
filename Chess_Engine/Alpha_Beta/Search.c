@@ -47,7 +47,7 @@ static bool is_last_move_irreversible(){
     if (last_move->captured_piece_type != NOTHING || is_promotion_flag(get_flag(last_move->move_value))){
         return true;
     }
-    int moved_piece_type = get_type_of_piece(bitboards, get_to_square(last_move->move_value));
+    int moved_piece_type = get_type_of_piece(get_to_square(last_move->move_value));
     return (moved_piece_type == PAWN_WHITE || moved_piece_type == PAWN_BLACK);
 
 }
@@ -102,6 +102,7 @@ static void prepare_position_history(){
     if (chess_log->actual_size != size_at_root || game_settings->color_of_player_that_is_playing != color_at_root || memcmp(bitboards_at_root, bitboards, sizeof(bitboards_at_root)) != 0){
         fprintf(stderr, "Error: the history of the positions couldn't be rebuilt, the draws by repetition are ignored for this search\n");
         memcpy(bitboards, bitboards_at_root, sizeof(bitboards_at_root));
+        update_squares_from_bitboards();
         for (int i = 0; i < nb_moves_undone; i++){
             *chess_log->moves[size_at_root-1-i] = moves_at_root[i];
         }
@@ -156,10 +157,8 @@ void run_iterative_deepening(move* selected_move, int* selected_score, int* dept
     printf("iterative deepening with transposition tables and search extensions\n");
 
     // if there is no move to play (checkmate or stalemate), there is nothing to search and the selected move stays null
-    int nb_moves_at_root = 0;
-    move* moves_at_root = generate_all_possible_moves(&nb_moves_at_root);
-    free(moves_at_root);
-    if (nb_moves_at_root == 0){
+    move moves_at_root[max_size_valid_moves_array];
+    if (generate_all_possible_moves(moves_at_root) == 0){
         return;
     }
 
@@ -305,16 +304,14 @@ int Search(int ply_remaining, int ply_from_root, int alpha, int beta, int nb_ext
     }
 
     // generating all the possible moves for the AI at this point and ordering them to make the search faster, because we will search the best moves first
-    int nb_moves = 0; 
-    move* valid_moves = generate_all_possible_moves(&nb_moves);
+    move valid_moves[max_size_valid_moves_array];
+    int nb_moves = generate_all_possible_moves(valid_moves);
     // if there are no moves, we need to check if the king is in check, if it is, we return the worst score possible since it's a mate, else we return 0 since it's a draw
     if (nb_moves == 0){
-        if (is_check(game_settings->color_of_player_that_is_playing, bitboards, chess_log) == CHECK && get_king_index(bitboards, game_settings->color_of_player_that_is_playing) != -1){
-            free(valid_moves);
+        if (is_check(game_settings->color_of_player_that_is_playing, bitboards) == CHECK && get_king_index(bitboards, game_settings->color_of_player_that_is_playing) != -1){
             // the mate is worse when it's closer to the root of the search : the AI goes for the fastest mate, and delays the one it suffers
             return -(IMMEDIATE_MATE_SCORE - ply_from_root);
         }
-        free(valid_moves);
         return 0;
     }
 
@@ -342,7 +339,7 @@ int Search(int ply_remaining, int ply_from_root, int alpha, int beta, int nb_ext
         }
 
         // a capture or a pawn move puts back to 0 the number of half-moves of the 50 moves rule
-        int piece_type_moving = get_type_of_piece(bitboards, get_from_square(valid_moves[i]));
+        int piece_type_moving = get_type_of_piece(get_from_square(valid_moves[i]));
         bool is_move_irreversible = is_capture_happening || piece_type_moving == PAWN_WHITE || piece_type_moving == PAWN_BLACK;
 
         // making the move first
@@ -357,10 +354,10 @@ int Search(int ply_remaining, int ply_from_root, int alpha, int beta, int nb_ext
 
             // getting some information to know if we need to extend the search
             int targeted_rank = get_rank(valid_move_to);
-            int moved_piece_type = get_type_of_piece(bitboards, valid_move_to); // the move has already been made, the piece is on its arrival square
+            int moved_piece_type = get_type_of_piece(valid_move_to); // the move has already been made, the piece is on its arrival square
 
             // a check is interesting to look further
-            if (is_check(game_settings->color_of_player_that_is_playing, bitboards, chess_log) == CHECK){
+            if (is_check(game_settings->color_of_player_that_is_playing, bitboards) == CHECK){
                 extension = 1;
             }
             // it's also interesting to look further if a promotion is near
@@ -394,7 +391,6 @@ int Search(int ply_remaining, int ply_from_root, int alpha, int beta, int nb_ext
 
         // if the search is canceled, during the search at depth-1, we need to stop the search
         if (is_search_canceled){
-            free(valid_moves);
             return 0;
         }
         
@@ -405,7 +401,6 @@ int Search(int ply_remaining, int ply_from_root, int alpha, int beta, int nb_ext
                 search_statistics.first_move_beta_cutoffs++;
             }
             store_evaluation_in_TT(index_in_TT, hashed_zobrist_key, ply_remaining, ply_from_root, beta, BETA_CUT, valid_moves[i]);
-            free(valid_moves);
             return beta;
         }
         // updating the alpha value if the score is better than the current alpha value
@@ -429,7 +424,6 @@ int Search(int ply_remaining, int ply_from_root, int alpha, int beta, int nb_ext
     store_evaluation_in_TT(index_in_TT, hashed_zobrist_key, ply_remaining, ply_from_root, alpha, cut_flag, best_move_in_this_position);
 
     // returning the lower bound of the score if nothing better has been found
-    free(valid_moves);
     return alpha;
 
 }
@@ -468,11 +462,10 @@ int Quiescience_Search(int alpha, int beta){
     }
 
     // generating all the possible moves that captures for the AI at this point and ordering them to make the search faster, because we will search the best moves first
-    int nb_moves = 0; 
-    move* valid_moves = generate_all_possible_moves_that_capture(&nb_moves);
+    move valid_moves[max_size_valid_moves_array];
+    int nb_moves = generate_all_possible_moves_that_capture(valid_moves);
     // if there is no capture left, we return the evaluation
     if (nb_moves == 0){
-        free(valid_moves);
         return evaluation;
     }
 
@@ -488,13 +481,11 @@ int Quiescience_Search(int alpha, int beta){
         
         // if the search is canceled, during the search at depth-1, we need to stop the search
         if (is_search_canceled){
-            free(valid_moves);
             return 0;
         }
         
         // pruning the search if the evaluation is better than the beta value
         if (evaluation >= beta){
-            free(valid_moves);
             return beta;
         }
         // updating the alpha value if the evaluation is better than the current alpha value
@@ -505,7 +496,6 @@ int Quiescience_Search(int alpha, int beta){
     }
 
     // returning the lower bound of the score if nothing better has been found
-    free(valid_moves);
     return alpha;
 
 }

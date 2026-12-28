@@ -22,10 +22,10 @@ void run_best_AI_level(move* selected_move, int* selected_score, bool* is_move_t
     // getting if a capture will happen, to update the captured pieces and the score
     int taken_piece = NOTHING;
     if (get_flag(*selected_move) == En_Passant_Flag){
-        taken_piece = get_type_of_piece(bitboards, (game_settings->color_of_player_that_is_playing == WHITE) ? get_to_square(*selected_move) - 8 : get_to_square(*selected_move) + 8);
+        taken_piece = get_type_of_piece((game_settings->color_of_player_that_is_playing == WHITE) ? get_to_square(*selected_move) - 8 : get_to_square(*selected_move) + 8);
     }
     else if (will_capture(game_settings->color_of_player_that_is_playing, bitboards, get_to_square(*selected_move))){
-        taken_piece = get_type_of_piece(bitboards, get_to_square(*selected_move));
+        taken_piece = get_type_of_piece(get_to_square(*selected_move));
     }
     update_captured_piece_and_score(taken_piece);
 

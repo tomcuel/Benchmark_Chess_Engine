@@ -130,8 +130,8 @@ static move get_move_from_name(const char* name) {
 
     // the opponent can promote to another piece than a queen, so all the promotions are needed here
     are_under_promotions_generated = true;
-    int nb_moves = 0;
-    move* valid_moves = generate_all_possible_moves(&nb_moves);
+    move valid_moves[max_size_valid_moves_array];
+    int nb_moves = generate_all_possible_moves(valid_moves);
     are_under_promotions_generated = false;
 
     move move_found = 0;
@@ -143,7 +143,6 @@ static move get_move_from_name(const char* name) {
             break;
         }
     }
-    free(valid_moves);
     return move_found;
 
 }
@@ -435,7 +434,7 @@ static void print_position() {
     for (int rank = 7; rank >= 0; rank--) {
         char line[32] = "";
         for (int file = 0; file < 8; file++) {
-            int piece_type = get_type_of_piece(bitboards, get_index(rank, file));
+            int piece_type = get_type_of_piece(get_index(rank, file));
             char square[3] = {(piece_type == NOTHING) ? '.' : piece_letters[piece_type], ' ', '\0'};
             strcat(line, square);
         }

@@ -72,21 +72,21 @@ int is_game_over(int color);
 /////////////////////////////////////////////////////////////////////////////////////
 // Function to generate all the possible moves for the player (here we care if we are on check after the move)
 /** 
- * @param nb_moves : The number of valid moves, will be modified by the function, as a pointer
- * @return an array of moves (containing the from and to square of the move, but also the flags of the move)
+ * @param valid_moves : The array to fill with the moves (from and to squares, and flags), it must have room for max_size_valid_moves_array moves
+ * @return the number of valid moves
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-move* generate_all_possible_moves(int* nb_moves);
+int generate_all_possible_moves(move* valid_moves);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
 // Function to generate all the possible moves that capture a piece for the player (here we care if we are on check after the move)
 /** 
- * @param nb_moves : The number of valid moves, will be modified by the function, as a pointer
- * @return an array of moves (containing the from and to square of the move, but also the flags of the move)
+ * @param valid_moves : The array to fill with the moves (from and to squares, and flags), it must have room for max_size_valid_moves_array moves
+ * @return the number of valid moves
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-move* generate_all_possible_moves_that_capture(int* nb_moves);
+int generate_all_possible_moves_that_capture(move* valid_moves);
 
 
 /////////////////////////////////////////////////////////////////////////////////////

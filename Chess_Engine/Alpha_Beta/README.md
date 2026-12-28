@@ -223,6 +223,6 @@ The UCI program uses all of them : the callback writes the `info depth ... score
 * No null move pruning, no killer moves, no history heuristic : the quiet moves are almost not ordered
 * No pruning in the quiescence search, where 79 % of the nodes are
 * The transposition table never gives back a value of exactly 0 _(`lookup_for_evaluation_in_TT` ignores them)_, so the drawn positions are searched again
-* The array of moves and the array of scores are allocated at every node, and the Zobrist key is recomputed from the whole board at every node
+* The Zobrist key is recomputed from the whole board at every node
 * `choose_think_time` uses the clocks of the game settings and gives 5 seconds by default : the UCI program doesn't use it
 * The search still prints its debug texts on the standard output _(the UCI program sends them to nowhere unless `debug on`)_

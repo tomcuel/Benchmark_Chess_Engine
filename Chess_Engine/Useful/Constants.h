@@ -32,12 +32,9 @@ enum {White_Player, Black_Player, Undetermined};
 // Define the size of the log array
 #define max_size_log_array 2048 // number of half-moves that can be stored : a long game against another engine can go over 600, and the moves tried by the search are added on top of it
 // Define the size of the valid moves array
-#define max_size_valid_moves_array 100
-#define max_size_valid_moves_array_extended 218
-// 1024 (16x64) moves maximum should the maximum number of moves possible in a game for a color without obstacles and rules
-// 218 is the theoretical maximum number of moves possible in a game for a color
-// 100 is most of the time a number of moves never reached in a game for a color, so it should be enough and fast things up
-// we can allocate more memory if needed with the 218 if we encouter this situation, or one with more than 100 moves
+#define max_size_valid_moves_array 218
+// 218 is the maximum number of legal moves in a chess position, so an array of this size is always big enough
+// (it only takes 436 bytes, so it's put on the stack instead of being allocated at each position)
 
 
 /////////////////////////////////////////////////////////////////////////////////////

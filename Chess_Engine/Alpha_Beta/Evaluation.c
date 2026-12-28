@@ -7,85 +7,31 @@ const int isolated_pawn_penalty_by_count[9] = {0, -10, -25, -50, -75, -75, -75, 
 const int king_pawn_shield_scores[6] = {4, 7, 4, 3, 6, 3};
 
 
-void piece_square_tables_evaluation(float endgame_white_transition, float endgame_black_transition, int* white_piece_square_tables_score, int* black_piece_square_tables_score){
+// Function to get the piece square score of the pawns or of the king of a color
+// the score goes progressively from the middle game table to the endgame table
+// (the conversion to an integer applies to the whole blend, not to the transition alone, otherwise the endgame table is never used)
+static int get_blended_piece_square_score(bit_board pieces, float endgame_transition, const int middle_game_table[BOARD_SIZE][BOARD_SIZE], const int endgame_table[BOARD_SIZE][BOARD_SIZE]){
 
-    // for the pawns and the kings, the score goes progressively from the middle game table to the endgame table
-    // (the conversion to an integer applies to the whole blend, not to the transition alone, otherwise the endgame table is never used)
-    // going only through the squares where there is a piece (from the square 0 to the square 63), instead of the 64 squares
-    bit_board occupied_squares = bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES];
-    while (occupied_squares){
-        int i = __builtin_ctzll(occupied_squares);
-        occupied_squares &= occupied_squares - 1;
-        int piece = get_type_of_piece(bitboards, i);
-        if (piece != NOTHING){
-            switch(piece){
-                case PAWN_WHITE:
-                    (*white_piece_square_tables_score) += (int)(endgame_white_transition * whitePawn_PST_end[7-get_rank(i)][get_file(i)] + (1-endgame_white_transition) * whitePawn_PST[7-get_rank(i)][get_file(i)]);
-                    break;
-                case PAWN_BLACK:
-                    (*black_piece_square_tables_score) += (int)(endgame_black_transition * blackPawn_PST_end[7-get_rank(i)][get_file(i)] + (1-endgame_black_transition) * blackPawn_PST[7-get_rank(i)][get_file(i)]);
-                    break;
-                case KNIGHT_WHITE:
-                    (*white_piece_square_tables_score) += whiteKnight_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case KNIGHT_BLACK:
-                    (*black_piece_square_tables_score) += blackKnight_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case BISHOP_WHITE:
-                    (*white_piece_square_tables_score) += whiteBishop_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case BISHOP_BLACK:  
-                    (*black_piece_square_tables_score) += blackBishop_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case ROOK_WHITE:
-                    (*white_piece_square_tables_score) += whiteRook_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case ROOK_BLACK:
-                    (*black_piece_square_tables_score) += blackRook_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case QUEEN_WHITE:
-                    (*white_piece_square_tables_score) += whiteQueen_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case QUEEN_BLACK:
-                    (*black_piece_square_tables_score) += blackQueen_PST[7-get_rank(i)][get_file(i)];
-                    break;
-                case KING_WHITE:
-                    (*white_piece_square_tables_score) += (int)(endgame_white_transition * whiteKing_PST_end[7-get_rank(i)][get_file(i)] + (1-endgame_white_transition) * whiteKing_PST[7-get_rank(i)][get_file(i)]);
-                    break;
-                case KING_BLACK:
-                    (*black_piece_square_tables_score) += (int)(endgame_black_transition * blackKing_PST_end[7-get_rank(i)][get_file(i)] + (1-endgame_black_transition) * blackKing_PST[7-get_rank(i)][get_file(i)]);
-                    break;
-            }
-        }
+    int score = 0;
+    while (pieces){
+        int i = __builtin_ctzll(pieces);
+        pieces &= pieces - 1;
+        score += (int)(endgame_transition * endgame_table[7-get_rank(i)][get_file(i)] + (1-endgame_transition) * middle_game_table[7-get_rank(i)][get_file(i)]);
     }
+    return score;
 
 }
 
 
-int* get_pawn_positions(bit_board pawn_bitboard, int nb_pawns){
+void piece_square_tables_evaluation(float endgame_white_transition, float endgame_black_transition, int* white_piece_square_tables_score, int* black_piece_square_tables_score){
 
-    int* pawn_positions = (int*)malloc(sizeof(int)*nb_pawns);
-    // looking for malloc errors
-    if (pawn_positions == NULL){
-        printf("Error in malloc\n");
-        return NULL;
-    }
-    int current_index = 0;
-
-    while (pawn_bitboard) {
-        // Find the index of the least significant bit that is set
-        int index = __builtin_ctzll(pawn_bitboard);
-        
-        // Add the index to the array and increment the index
-        pawn_positions[current_index] = index;
-        current_index++;
-        
-        // Clear the bit we just found
-        pawn_bitboard &= pawn_bitboard - 1;
-    }
-
-    // returning the indexes of the pawns
-    return pawn_positions;
+    // the score of the knights, bishops, rooks and queens is kept up to date at each move, only the pawns and the kings are left
+    *white_piece_square_tables_score = piece_square_scores[WHITE]
+        + get_blended_piece_square_score(bitboards[PAWN_WHITE], endgame_white_transition, whitePawn_PST, whitePawn_PST_end)
+        + get_blended_piece_square_score(bitboards[KING_WHITE], endgame_white_transition, whiteKing_PST, whiteKing_PST_end);
+    *black_piece_square_tables_score = piece_square_scores[BLACK]
+        + get_blended_piece_square_score(bitboards[PAWN_BLACK], endgame_black_transition, blackPawn_PST, blackPawn_PST_end)
+        + get_blended_piece_square_score(bitboards[KING_BLACK], endgame_black_transition, blackKing_PST, blackKing_PST_end);
 
 }
 
@@ -139,41 +85,37 @@ bit_board get_pawn_mask(int pawn_position, bit_board pawn_bitboard, int color){
 }
 
 
-int evaluate_pawns(int color, int nb_pawns, bit_board friendly_pawn_bitboard, bit_board opponent_pawn_bitboard){
+int evaluate_pawns(int color, bit_board friendly_pawn_bitboard, bit_board opponent_pawn_bitboard){
 
     int bonus = 0;
     int number_of_isolated_pawns = 0;
 
-    // getting the indexes of the different pawns of the color 
-    int* pawn_positions = get_pawn_positions(friendly_pawn_bitboard, nb_pawns);
-
     // we look for each pawn to determine its positional score
-    for (int i=0; i<nb_pawns; i++){
+    bit_board pawns_left = friendly_pawn_bitboard;
+    while (pawns_left){
+        int pawn_position = __builtin_ctzll(pawns_left);
+        pawns_left &= pawns_left - 1;
 
         // getting a bitboard composed of 1 at the possible reachable squares for the pawn (the mask)
         // it's the squares up and the one that left and right of the pawn (if it is not on the edge of the board)
-        bit_board pawn_mask = get_pawn_mask(pawn_positions[i], friendly_pawn_bitboard, color);
+        bit_board pawn_mask = get_pawn_mask(pawn_position, friendly_pawn_bitboard, color);
         // if the pawn is a passed pawn (no opponent pawn in front of it or ready to eat it on the left or right)
         if ((opponent_pawn_bitboard & pawn_mask) == 0){
 
             // getting the rank of the pawn and the number of squares to promote
-            int rank = get_rank(pawn_positions[i]);
+            int rank = get_rank(pawn_position);
             int nb_squares_to_promote = (color == WHITE) ? 7 - rank : rank;
             // adding the bonus of the passed pawn to the total bonus
             bonus += passed_pawn_bonuses[nb_squares_to_promote];
 
         }
         // if the pawn is isolated (no friendly pawn on the left or right)
-        if ((friendly_pawn_bitboard & get_adjacent_file_mask(get_file(pawn_positions[i]))) == 0){
+        if ((friendly_pawn_bitboard & get_adjacent_file_mask(get_file(pawn_position))) == 0){
             number_of_isolated_pawns++;
         }
 
     }
 
-    // freeing the memory
-    if (pawn_positions != NULL){
-        free(pawn_positions);
-    }
     // returning the bonuses minus the penalty points
     return bonus + isolated_pawn_penalty_by_count[number_of_isolated_pawns];
 
@@ -383,8 +325,8 @@ int evaluate(){
     score -= mop_up_score(BLACK, black_material, white_material, endgame_white_transition);
 
     // adding the pawn score, to see if there are passed pawns, isolated pawns, etc.
-    score += evaluate_pawns(WHITE, nb_white_pawns, bitboards[PAWN_WHITE], bitboards[PAWN_BLACK]);
-    score -= evaluate_pawns(BLACK, nb_black_pawns, bitboards[PAWN_BLACK], bitboards[PAWN_WHITE]);
+    score += evaluate_pawns(WHITE, bitboards[PAWN_WHITE], bitboards[PAWN_BLACK]);
+    score -= evaluate_pawns(BLACK, bitboards[PAWN_BLACK], bitboards[PAWN_WHITE]);
 
     // adding the king pawn shield score, to see if the king is protected by pawns
     score += king_pawn_shield_score(WHITE, black_material, endgame_black_transition, nb_black_queens, nb_black_rooks, black_piece_square_tables_score);

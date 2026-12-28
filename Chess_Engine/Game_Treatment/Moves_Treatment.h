@@ -41,6 +41,7 @@
  * 
  * is_legal_move : Function to see if a move is legal for a piece by giving the type of the piece that created the legal move
  * get_king_index : Function to get the index of the king in the bitboard array for a color
+ * get_attackers_of_square : Function to get all the pieces of the opponent that attack a square
  * is_case_threatened : Function to see if a case of a certain color is threatened
  * is_check : Function to see if there is a check for a certain color
  * is_castle_possible : Function to see if a castle move is possible
@@ -62,6 +63,19 @@ extern bit_board* precomputed_knight_attacks;
 extern bit_board* precomputed_king_attacks;
 extern bit_board* precomputed_rook_attacks;
 extern bit_board* precomputed_bishop_attacks;
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// The type of the piece on each square (NOTHING if the square is empty), it holds the same information as the bitboards
+// it's only modified by the functions of the Board module (put_piece, remove_piece and update_squares_from_bitboards)
+/////////////////////////////////////////////////////////////////////////////////////
+extern int pieces_on_squares[NUMBER_SQUARES];
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// The squares strictly between two squares of the same rank, file or diagonal (empty if they aren't aligned), used for the checks and the pinned pieces
+/////////////////////////////////////////////////////////////////////////////////////
+extern bit_board squares_between[NUMBER_SQUARES][NUMBER_SQUARES];
 
 
 /////////////////////////////////////////////////////////////////////////////////////
@@ -104,6 +118,19 @@ void initialize_bishop_attacks();
 // Function to initialize all the precomputed attacks
 /////////////////////////////////////////////////////////////////////////////////////
 void initialize_attacks();
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// Function to initialize the magic bitboards : the attacks of the rooks and of the bishops for every way the other pieces can block them
+// the precomputed rook and bishop attacks have to be initialized before
+/////////////////////////////////////////////////////////////////////////////////////
+void initialize_magic_bitboards();
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// Function to initialize the squares between two squares, the magic bitboards have to be initialized before
+/////////////////////////////////////////////////////////////////////////////////////
+void initialize_squares_between();
 
 
 /////////////////////////////////////////////////////////////////////////////////////
@@ -294,16 +321,27 @@ int get_king_index(const bit_board* bitboard_array, int color);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
+// Function to get all the pieces of the opponent that attack a square
+/**
+ * @param color : The color that is attacked
+ * @param case_index : The index of the square
+ * @param all_pieces : The pieces that can block an attack (it can be different from the board, to look at a position without having to make the move)
+ * @return the bitboard of the pieces that attack the square
+**/
+/////////////////////////////////////////////////////////////////////////////////////
+bit_board get_attackers_of_square(int color, int case_index, bit_board all_pieces);
+
+
+/////////////////////////////////////////////////////////////////////////////////////
 // Function to see if a case of a certain color is threatened
 /**
  * @param color : The color of the case
  * @param case_index : The index of the case
  * @param bitboard_array : The array of bitboards
- * @param log : The log of the game
  * @return true if the case is threatened, false otherwise
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-bool is_case_threatened(int color, int case_index, const bit_board* bitboard_array, const Log* log);
+bool is_case_threatened(int color, int case_index, const bit_board* bitboard_array);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
@@ -311,11 +349,10 @@ bool is_case_threatened(int color, int case_index, const bit_board* bitboard_arr
 /**
  * @param color : The color of the king
  * @param bitboard_array : The array of bitboards
- * @param log : The log of the game
  * @return 1 if there is a check, 0 otherwise
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-int is_check(int color, const bit_board* bitboard_array, const Log* log);
+int is_check(int color, const bit_board* bitboard_array);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
@@ -387,12 +424,11 @@ bool will_capture(int color, const bit_board* bitboard_array, int to);
 /////////////////////////////////////////////////////////////////////////////////////
 // Function to get the type of the piece at this position 
 /**
- * @param bitboards : the bitboards of the game
  * @param position_index : the position of the piece
  * @return the type of the piece at this position
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-int get_type_of_piece(const bit_board* bitboard_array, int position_index);
+int get_type_of_piece(int position_index);
 
 
 #endif /* __MOVES_TREATMENT_H__ */

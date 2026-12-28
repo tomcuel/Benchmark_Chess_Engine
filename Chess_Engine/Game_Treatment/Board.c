@@ -1,7 +1,14 @@
 #include "Board.h"
+#include "../Alpha_Beta/Pieces_Squares_Tables.h"
 
 
 bit_board* bitboards;
+int piece_square_scores[2];
+// the piece square table of each type of piece (NULL for the ones that aren't in piece_square_scores)
+static const int (*const piece_square_tables[NUMBER_OF_BIBOARD])[BOARD_SIZE] = {
+    [KNIGHT_WHITE] = whiteKnight_PST, [BISHOP_WHITE] = whiteBishop_PST, [ROOK_WHITE] = whiteRook_PST, [QUEEN_WHITE] = whiteQueen_PST,
+    [KNIGHT_BLACK] = blackKnight_PST, [BISHOP_BLACK] = blackBishop_PST, [ROOK_BLACK] = blackRook_PST, [QUEEN_BLACK] = blackQueen_PST,
+};
 Captured_Pieces_and_Score* captured_pieces_and_score;
 
 
@@ -118,23 +125,7 @@ void init_bitboards() {
         return;
     }
 
-    // initializing the bitboards
-    // the white pieces
-    bitboards[PAWN_WHITE] = 0x000000000000FF00ULL;
-    bitboards[KNIGHT_WHITE] = 0x0000000000000042ULL;
-    bitboards[BISHOP_WHITE] = 0x0000000000000024ULL;
-    bitboards[ROOK_WHITE] = 0x0000000000000081ULL;
-    bitboards[QUEEN_WHITE] = 0x0000000000000008ULL;
-    bitboards[KING_WHITE] = 0x0000000000000010ULL;
-    bitboards[WHITE_PIECES] = 0x000000000000FFFFULL;
-    // the black pieces
-    bitboards[PAWN_BLACK] = 0x00FF000000000000ULL;
-    bitboards[KNIGHT_BLACK] = 0x4200000000000000ULL;
-    bitboards[BISHOP_BLACK] = 0x2400000000000000ULL;
-    bitboards[ROOK_BLACK] = 0x8100000000000000ULL;
-    bitboards[QUEEN_BLACK] = 0x0800000000000000ULL;
-    bitboards[KING_BLACK] = 0x1000000000000000ULL;
-    bitboards[BLACK_PIECES] = 0xFFFF000000000000ULL;
+    reset_bitboards();
 
 }
 
@@ -158,6 +149,8 @@ void reset_bitboards() {
     bitboards[QUEEN_BLACK] = 0x0800000000000000ULL;
     bitboards[KING_BLACK] = 0x1000000000000000ULL;
     bitboards[BLACK_PIECES] = 0xFFFF000000000000ULL;
+    // the content of the squares
+    update_squares_from_bitboards();
 
 }
 
@@ -172,98 +165,147 @@ void destroy_bitboards() {
 }
 
 
-void move_piece(int type_piece, int color, int from, int to) {
-    
-    bitboards[type_piece] &= ~(1ULL << from);
-    bitboards[type_piece] |= (1ULL << to);
+// Function to get the piece square score of a piece (0 for a pawn or a king)
+static inline int get_piece_square_score(int type_piece, int square) {
 
-    if (color == WHITE) {
-        bitboards[WHITE_PIECES] &= ~(1ULL << from);
-        bitboards[WHITE_PIECES] |= (1ULL << to);
+    const int (*table)[BOARD_SIZE] = piece_square_tables[type_piece];
+    return (table != NULL) ? table[7-get_rank(square)][get_file(square)] : 0;
+
+}
+
+
+void update_squares_from_bitboards() {
+
+    piece_square_scores[WHITE] = 0;
+    piece_square_scores[BLACK] = 0;
+
+    for (int square = 0; square < NUMBER_SQUARES; square++) {
+        pieces_on_squares[square] = NOTHING;
     }
-    else if (color == BLACK) {
-        bitboards[BLACK_PIECES] &= ~(1ULL << from);
-        bitboards[BLACK_PIECES] |= (1ULL << to);
+    for (int type_piece = PAWN_WHITE; type_piece <= KING_BLACK; type_piece++) {
+        // the bitboard with all the white pieces is in the middle of the other ones
+        if (type_piece == WHITE_PIECES) {
+            continue;
+        }
+        bit_board pieces = bitboards[type_piece];
+        while (pieces) {
+            int square = __builtin_ctzll(pieces);
+            pieces_on_squares[square] = type_piece;
+            piece_square_scores[(type_piece < WHITE_PIECES) ? WHITE : BLACK] += get_piece_square_score(type_piece, square);
+            pieces &= pieces - 1;
+        }
     }
 
 }
 
 
-void clear_piece(int to, int color) {
-    
-    if (color == WHITE) {
-        for (int i=0; i<number_of_bitboards_per_color; i++) {
-            bitboards[i] &= ~(1ULL << to);
-        }
+void put_piece(int type_piece, int square) {
+
+    bit_board square_mask = 1ULL << square;
+    bitboards[type_piece] |= square_mask;
+    bitboards[(type_piece < WHITE_PIECES) ? WHITE_PIECES : BLACK_PIECES] |= square_mask;
+    pieces_on_squares[square] = type_piece;
+    piece_square_scores[(type_piece < WHITE_PIECES) ? WHITE : BLACK] += get_piece_square_score(type_piece, square);
+
+}
+
+
+void remove_piece(int square) {
+
+    int type_piece = pieces_on_squares[square];
+    if (type_piece == NOTHING) {
+        return;
     }
-    else if (color == BLACK) {
-        for (int i=0; i<number_of_bitboards_per_color; i++) {
-            bitboards[7+i] &= ~(1ULL << to);
-        }
-    }
+    bit_board square_mask = 1ULL << square;
+    bitboards[type_piece] &= ~square_mask;
+    bitboards[(type_piece < WHITE_PIECES) ? WHITE_PIECES : BLACK_PIECES] &= ~square_mask;
+    pieces_on_squares[square] = NOTHING;
+    piece_square_scores[(type_piece < WHITE_PIECES) ? WHITE : BLACK] -= get_piece_square_score(type_piece, square);
+
+}
+
+
+void move_piece(int from, int to) {
+
+    int type_piece = pieces_on_squares[from];
+    remove_piece(from);
+    put_piece(type_piece, to);
 
 }
 
 
 void move_rook_during_castle(int from, int to) {
-    
-    if (from == 4 && to == 6) {
-        bitboards[ROOK_WHITE] &= ~(1ULL << 7);
-        bitboards[ROOK_WHITE] |= (1ULL << 5);
-        bitboards[WHITE_PIECES] &= ~(1ULL << 7);
-        bitboards[WHITE_PIECES] |= (1ULL << 5);
+
+    // short castle : the rook goes from the h file to the f file
+    if (to > from) {
+        move_piece(from + 3, from + 1);
     }
-    else if (from == 4 && to == 2) {
-        bitboards[ROOK_WHITE] &= ~(1ULL << 0);
-        bitboards[ROOK_WHITE] |= (1ULL << 3);
-        bitboards[WHITE_PIECES] &= ~(1ULL << 0);
-        bitboards[WHITE_PIECES] |= (1ULL << 3);
-    }
-    else if (from == 60 && to == 62) {
-        bitboards[ROOK_BLACK] &= ~(1ULL << 63);
-        bitboards[ROOK_BLACK] |= (1ULL << 61);
-        bitboards[BLACK_PIECES] &= ~(1ULL << 63);
-        bitboards[BLACK_PIECES] |= (1ULL << 61);
-    }
-    else if (from == 60 && to == 58) {
-        bitboards[ROOK_BLACK] &= ~(1ULL << 56);
-        bitboards[ROOK_BLACK] |= (1ULL << 59);
-        bitboards[BLACK_PIECES] &= ~(1ULL << 56);
-        bitboards[BLACK_PIECES] |= (1ULL << 59);
+    // long castle : the rook goes from the a file to the d file
+    else {
+        move_piece(from - 4, from - 1);
     }
 
 }
 
 
-void clear_piece_during_en_passant(int to) {
+void undo_rook_move_during_castle(int from, int to) {
 
-    if (game_settings->color_of_player_that_is_playing == WHITE) {
-        // we remove the pawn that is taken at the to-8 position
-        bitboards[PAWN_BLACK] &= ~(1ULL << (to-8));
-        bitboards[BLACK_PIECES] &= ~(1ULL << (to-8));
+    if (to > from) {
+        move_piece(from + 1, from + 3);
     }
-    else if (game_settings->color_of_player_that_is_playing == BLACK) {
-        // we remove the pawn that is taken at the to+8 position
-        bitboards[PAWN_WHITE] &= ~(1ULL << (to+8));
-        bitboards[WHITE_PIECES] &= ~(1ULL << (to+8));
+    else {
+        move_piece(from - 1, from - 4);
     }
 
 }
 
- 
-void make_move(int from, int to, int flag, int type_piece_legal_attacking) {
 
-    // we now make the move 
-    move_piece(type_piece_legal_attacking, game_settings->color_of_player_that_is_playing, from, to);
-    // if there is a castle, we need to create the rook move linked to it 
+void make_move(int from, int to, int flag) {
+
+    // the piece that is taken leaves the board first, for an en passant it isn't on the arrival square
+    if (flag == En_Passant_Flag) {
+        remove_piece((game_settings->color_of_player_that_is_playing == WHITE) ? to-8 : to+8);
+    }
+    else {
+        remove_piece(to);
+    }
+    // we now make the move
+    move_piece(from, to);
+    // if there is a castle, we need to create the rook move linked to it
     if (flag == Castle_Flag) {
         move_rook_during_castle(from, to);
     }
-    // we now clear the piece that has been taken for the opposite player
-    clear_piece(to, 1-game_settings->color_of_player_that_is_playing);
-    // if there is an en passant, we need to clear the piece that has been taken
-    if (flag == En_Passant_Flag) {
-        clear_piece_during_en_passant(to);
+
+}
+
+
+void undo_move_on_board(const Log_Element* last_move) {
+
+    int from = get_from_square(last_move->move_value);
+    int to = get_to_square(last_move->move_value);
+    int flag = get_flag(last_move->move_value);
+    // the color that is playing now is the one of the piece that has been taken
+    bool is_white_piece_taken = (game_settings->color_of_player_that_is_playing == WHITE);
+
+    // making the move in the opposite way, a piece that comes from a promotion becomes a pawn again
+    if (is_promotion_flag(flag)) {
+        remove_piece(to);
+        put_piece(is_white_piece_taken ? PAWN_BLACK : PAWN_WHITE, from);
+    }
+    else {
+        move_piece(to, from);
+    }
+    // if there has been a capture, we need to put back the piece that has been taken (normal capture or en passant)
+    if (last_move->captured_piece_type != NOTHING) {
+        int captured_square = to;
+        if (flag == En_Passant_Flag) {
+            captured_square = is_white_piece_taken ? to+8 : to-8;
+        }
+        put_piece(last_move->captured_piece_type, captured_square);
+    }
+    // if there has been a castle, we need to put back the rook that has been moved
+    if (flag == Castle_Flag) {
+        undo_rook_move_during_castle(from, to);
     }
 
 }
@@ -434,83 +476,11 @@ void undo_last_move() {
         return;
     }
 
-
-    // getting the information of the last move
-    int from = get_from_square(chess_log->moves[chess_log->actual_size-1]->move_value);
-    int to = get_to_square(chess_log->moves[chess_log->actual_size-1]->move_value);
-    int flag = get_flag(chess_log->moves[chess_log->actual_size-1]->move_value);
-    int moved_piece_type = get_type_of_piece(bitboards, to);
-    // if there has been a promotion, we need to remove the piece that has been promoted, so we change back the type to a pawn
-    if (is_promotion_flag(flag)) {
-        bitboards[moved_piece_type] &= ~(1ULL << to);
-        if (game_settings->color_of_player_that_is_playing == WHITE) {
-            moved_piece_type = PAWN_BLACK;
-        }
-        else if (game_settings->color_of_player_that_is_playing == BLACK) {
-            moved_piece_type = PAWN_WHITE;
-        }
-    }
-    int captured_piece_type = chess_log->moves[chess_log->actual_size-1]->captured_piece_type;
-    // making the move in the opposite way
-    move_piece(moved_piece_type, 1-game_settings->color_of_player_that_is_playing, to, from);
-    // if there has been a capture, we need to put back the piece that has been taken (normal capture or en passant)
-    if (captured_piece_type != NOTHING) {
-        // since the move has been made, we return the piece of the player that is playing now, so the on that was not playing before
-        if (flag == En_Passant_Flag) {
-            // we put back the pawn that has been taken
-            if (game_settings->color_of_player_that_is_playing == WHITE) {
-                bitboards[PAWN_WHITE] |= (1ULL << (to+8));
-                bitboards[WHITE_PIECES] |= (1ULL << (to+8));
-            }
-            else if (game_settings->color_of_player_that_is_playing == BLACK) {
-                bitboards[PAWN_BLACK] |= (1ULL << (to-8));
-                bitboards[BLACK_PIECES] |= (1ULL << (to-8));
-            }
-        }
-        else {
-            // we put back the piece that has been taken
-            bitboards[captured_piece_type] |= (1ULL << to);
-
-            if (game_settings->color_of_player_that_is_playing == WHITE) {
-                bitboards[WHITE_PIECES] |= (1ULL << to);
-            }
-            else if (game_settings->color_of_player_that_is_playing == BLACK) {
-                bitboards[BLACK_PIECES] |= (1ULL << to);
-            }
-        }
-    }
-    // if there has been a castle, we need to undo the castle that has been done
-    if (flag == Castle_Flag) {
-        // putting back the rook that has been moved
-        if (from == 4 && to == 6) {
-            bitboards[ROOK_WHITE] &= ~(1ULL << 5);
-            bitboards[ROOK_WHITE] |= (1ULL << 7);
-            bitboards[WHITE_PIECES] &= ~(1ULL << 5);
-            bitboards[WHITE_PIECES] |= (1ULL << 7);
-        }
-        else if (from == 4 && to == 2) {
-            bitboards[ROOK_WHITE] &= ~(1ULL << 3);
-            bitboards[ROOK_WHITE] |= (1ULL << 0);
-            bitboards[WHITE_PIECES] &= ~(1ULL << 3);
-            bitboards[WHITE_PIECES] |= (1ULL << 0);
-        }
-        else if (from == 60 && to == 62) {
-            bitboards[ROOK_BLACK] &= ~(1ULL << 61);
-            bitboards[ROOK_BLACK] |= (1ULL << 63);
-            bitboards[BLACK_PIECES] &= ~(1ULL << 61);
-            bitboards[BLACK_PIECES] |= (1ULL << 63);
-        }
-        else if (from == 60 && to == 58) {
-            bitboards[ROOK_BLACK] &= ~(1ULL << 59);
-            bitboards[ROOK_BLACK] |= (1ULL << 56);
-            bitboards[BLACK_PIECES] &= ~(1ULL << 59);
-            bitboards[BLACK_PIECES] |= (1ULL << 56);
-        }
-    }
-
+    // putting the pieces back on the board
+    undo_move_on_board(chess_log->moves[chess_log->actual_size-1]);
 
     // if there has been a capture, we need to retire the piece that has been taken in the captured pieces and the score
-    int piece_type = get_type_of_piece(bitboards, get_to_square(chess_log->moves[chess_log->actual_size-1]->move_value));
+    int piece_type = get_type_of_piece(get_to_square(chess_log->moves[chess_log->actual_size-1]->move_value));
     // if a piece has been taken
     if (piece_type != NOTHING) {
         // if the piece taken is a white piece

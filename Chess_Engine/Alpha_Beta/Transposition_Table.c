@@ -164,7 +164,7 @@ bit_board get_zobrist_key(){
     while (occupied_squares){
         int i = __builtin_ctzll(occupied_squares);
         occupied_squares &= occupied_squares - 1;
-        int piece_type = get_type_of_piece(bitboards, i);
+        int piece_type = get_type_of_piece(i);
         if (piece_type != NOTHING){
             zobrist_key ^= Generate_Random_Transposition_Tables[i][piece_type];
         }

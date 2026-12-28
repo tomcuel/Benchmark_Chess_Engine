@@ -45,11 +45,10 @@ static const Perft_Position reference_positions[] = {
 // Function to count the positions that can be reached in depth half-moves from the current position
 static long long perft(int depth) {
 
-    int nb_moves = 0;
-    move* valid_moves = generate_all_possible_moves(&nb_moves);
+    move valid_moves[max_size_valid_moves_array];
+    int nb_moves = generate_all_possible_moves(valid_moves);
     // at the last half-move, the number of positions is the number of legal moves
     if (depth <= 1) {
-        free(valid_moves);
         return nb_moves;
     }
     long long nb_positions = 0;
@@ -58,7 +57,6 @@ static long long perft(int depth) {
         nb_positions += perft(depth - 1);
         undo_last_move_AI();
     }
-    free(valid_moves);
     return nb_positions;
 
 }
@@ -107,8 +105,8 @@ int main (int argc, char* argv[]) {
             fprintf(stderr, "usage : %s <depth> \"<fen>\" (the depth must be at least 1 and the FEN valid)\n", argv[0]);
             return EXIT_FAILURE;
         }
-        int nb_moves = 0;
-        move* valid_moves = generate_all_possible_moves(&nb_moves);
+        move valid_moves[max_size_valid_moves_array];
+        int nb_moves = generate_all_possible_moves(valid_moves);
         long long total = 0;
         for (int i = 0; i < nb_moves; i++) {
             char name[6];
@@ -122,7 +120,6 @@ int main (int argc, char* argv[]) {
             printf("%s: %lld\n", name, nb_positions);
             total += nb_positions;
         }
-        free(valid_moves);
         printf("\nNodes searched: %lld\n", total);
     }
     // running all the reference positions

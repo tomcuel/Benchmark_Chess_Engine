@@ -39,14 +39,14 @@ bool are_they_possible_moves() {
             }
             else if (is_en_passant_possible(game_settings->color_of_player_that_is_playing, bitboards, from_index, to_index, chess_log)) {
                 flag = En_Passant_Flag;
-                piece_taken_type = get_type_of_piece(bitboards, to_index);
+                piece_taken_type = get_type_of_piece(to_index);
             }
             else if (is_castle_possible(game_settings->color_of_player_that_is_playing, bitboards, from_index, to_index, chess_log)) {
                 flag = Castle_Flag;
             }
             // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
             if (will_capture(game_settings->color_of_player_that_is_playing, bitboards, to_index)) {
-                piece_taken_type = get_type_of_piece(bitboards, to_index);
+                piece_taken_type = get_type_of_piece(to_index);
             }
 
             // looking if the move is legal and getting the type of piece that will be moved
@@ -60,7 +60,7 @@ bool are_they_possible_moves() {
                 update_log(move_value, piece_taken_type);
 
                 // all put in a make move function 
-                make_move(from_index, to_index, flag, type_move_legal_attacking);
+                make_move(from_index, to_index, flag);
 
                 // updating the log with all the castle related information
                 update_castle_state_in_log(from_index, to_index, flag, 1-game_settings->color_of_player_that_is_playing);
@@ -71,7 +71,7 @@ bool are_they_possible_moves() {
                 // but also get the check state after the move for the previous player to see if the move was legal after all
                 // because looking for a legal move don't assure us that we were not in check after the move
                 // a checkmate is not looked for here, it's done every time a graphic need to be showed
-                int check_state_after_move = is_check(1-game_settings->color_of_player_that_is_playing, bitboards, chess_log);
+                int check_state_after_move = is_check(1-game_settings->color_of_player_that_is_playing, bitboards);
                 // undo the last move made
                 undo_last_move_AI();
                 // if the player is not in check after the move, then there is a possible move
@@ -96,7 +96,7 @@ int get_check_state(int color) {
     // getting if there is a possible move for the player that is playing
     bool is_there_a_possible_move = are_they_possible_moves();
     // getting if the player that is playing is in check
-    int check_state = is_check(color, bitboards, chess_log);
+    int check_state = is_check(color, bitboards);
 
     // if the king is not checked
     if (check_state == NO_CHECK) {
@@ -132,7 +132,7 @@ int get_game_result(int color) {
     // getting if there is a possible move for the player that is playing
     bool is_there_a_possible_move = are_they_possible_moves();
     // getting if the player that is playing is in check
-    int check_state = is_check(color, bitboards, chess_log);
+    int check_state = is_check(color, bitboards);
    
     // if the king is not checked and no move is possible on the board for the given color, then it's a stalemate (DRAW)
     if (check_state == NO_CHECK && is_there_a_possible_move == false) {
@@ -178,1592 +178,176 @@ int is_game_over(int color) {
 bool are_under_promotions_generated = false;
 
 
-// Function to add the promotions to a rook, a bishop and a knight of a pawn move to the valid moves array
-static move* add_under_promotions(move* valid_moves, int* nb_moves, int from_index, int to_index) {
+// Function to know if the king would be attacked after an en passant
+// it's looked at apart from the other moves, because two pawns leave their squares at the same time : it can uncover the king on a rank
+static bool is_king_safe_after_en_passant(int color, int king_index, int from_index, int to_index) {
 
-    int under_promotion_flags[3] = {Promote_To_Rook_Flag, Promote_To_Bishop_Flag, Promote_To_Knight_Flag};
-    for (int i = 0; i < 3; i++) {
-        // reallocating the valid moves array if needed
-        if (*nb_moves >= max_size_valid_moves_array) {
-            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-            // looking for realloc errors
-            if (valid_moves == NULL) {
-                printf("Error: not enough memory to reallocate the valid moves array\n");
-                return NULL;
-            }
-        }
-        valid_moves[*nb_moves] = get_move_value(from_index, to_index, under_promotion_flags[i]);
-        (*nb_moves)++;
-    }
-    return valid_moves;
+    int captured_index = (color == WHITE) ? to_index-8 : to_index+8;
+    bit_board captured_pawn = 1ULL << captured_index;
+    bit_board all_pieces = ((bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]) & ~captured_pawn & ~(1ULL << from_index)) | (1ULL << to_index);
+    return (get_attackers_of_square(color, king_index, all_pieces) & ~captured_pawn) == 0;
 
 }
 
 
-move* generate_all_possible_moves(int* nb_moves) {
+// Function to generate the legal moves of the player (or only the ones that capture a piece)
+// the checks and the pinned pieces are looked at once for the position, so the moves don't have to be played to know if they are legal
+static int generate_legal_moves(move* valid_moves, bool is_captures_only) {
 
-    // putting back the number of moves to 0
-    *nb_moves = 0;
-    // creating the valid moves array
-    move* valid_moves = (move*) malloc(sizeof(move) * max_size_valid_moves_array);
-    // looking for malloc errors
-    if (valid_moves == NULL) {
-        printf("Error: not enough memory to allocate the valid moves array\n");
-        return NULL;
+    int nb_moves = 0;
+    int color = game_settings->color_of_player_that_is_playing;
+    bit_board own_pieces = (color == WHITE) ? bitboards[WHITE_PIECES] : bitboards[BLACK_PIECES];
+    bit_board opponent_pieces = (color == WHITE) ? bitboards[BLACK_PIECES] : bitboards[WHITE_PIECES];
+    bit_board all_pieces = own_pieces | opponent_pieces;
+    // if there is no king, no move is legal
+    int king_index = get_king_index(bitboards, color);
+    if (king_index == -1) {
+        return 0;
+    }
+
+    // the squares where the king can go or capture : it must not stay in the line of a piece that attacks it, so it's taken off the board to look at them
+    bit_board pieces_without_king = all_pieces & ~(1ULL << king_index);
+
+    // the squares where the other pieces can go : everywhere without a check, only between the king and the piece that attacks it (or on this piece) with one check
+    bit_board allowed_squares = is_captures_only ? opponent_pieces : ~own_pieces;
+    bit_board king_allowed_squares = allowed_squares;
+    bit_board checking_pieces = get_attackers_of_square(color, king_index, all_pieces);
+    if (checking_pieces) {
+        // with two checks at the same time, only the king can move
+        bool is_double_check = (checking_pieces & (checking_pieces - 1)) != 0;
+        allowed_squares &= is_double_check ? Empty_Bitboard_mask : (checking_pieces | squares_between[king_index][__builtin_ctzll(checking_pieces)]);
+    }
+
+    // the pinned pieces : alone between the king and a rook, a bishop or a queen of the opponent, they can only move on this line
+    bit_board pinned_pieces = Empty_Bitboard_mask;
+    bit_board pin_lines[NUMBER_SQUARES]; // only filled for the squares of the pinned pieces
+    bit_board opponent_rooks_and_queens = (color == WHITE) ? (bitboards[ROOK_BLACK] | bitboards[QUEEN_BLACK]) : (bitboards[ROOK_WHITE] | bitboards[QUEEN_WHITE]);
+    bit_board opponent_bishops_and_queens = (color == WHITE) ? (bitboards[BISHOP_BLACK] | bitboards[QUEEN_BLACK]) : (bitboards[BISHOP_WHITE] | bitboards[QUEEN_WHITE]);
+    bit_board pinning_pieces = (precomputed_rook_attacks[king_index] & opponent_rooks_and_queens) | (precomputed_bishop_attacks[king_index] & opponent_bishops_and_queens);
+    while (pinning_pieces) {
+        int pinning_index = __builtin_ctzll(pinning_pieces);
+        pinning_pieces &= pinning_pieces - 1;
+        bit_board line = squares_between[king_index][pinning_index];
+        bit_board pieces_on_line = line & all_pieces;
+        // exactly one piece on the line, and it's ours
+        if (pieces_on_line && (pieces_on_line & (pieces_on_line - 1)) == 0 && (pieces_on_line & own_pieces)) {
+            pinned_pieces |= pieces_on_line;
+            pin_lines[__builtin_ctzll(pieces_on_line)] = line | (1ULL << pinning_index);
+        }
     }
 
     // an en passant is only possible right after a pawn of the opponent moved two squares, so we look at it once for all the pieces
     bool is_en_passant_to_look_at = (chess_log->actual_size > 0 && get_flag(chess_log->moves[chess_log->actual_size-1]->move_value) == Pawn_Two_Up_Flag);
 
-    // going through all the from and to index to check if there is a possible move
-    for (int from_index = 0; from_index < NUMBER_SQUARES; from_index++) {
+    // going through all the pieces of the player
+    bit_board pieces_to_move = own_pieces;
+    while (pieces_to_move) {
+        int from_index = __builtin_ctzll(pieces_to_move);
+        pieces_to_move &= pieces_to_move - 1;
+        int type_of_piece = get_type_of_piece(from_index);
 
-        // if there is not a piece of the color that is playing on from_index, we don't need to check the possible moves
-        if (!(bitboards[WHITE_PIECES] & (1ULL << from_index)) && game_settings->color_of_player_that_is_playing == WHITE) {
+        // the king : each square where it could go must not be attacked
+        if (type_of_piece == KING_WHITE || type_of_piece == KING_BLACK) {
+            if (!is_captures_only) {
+                // everything is checked in the is_castle_possible function, the long castle first
+                int castle_squares[2] = {from_index-2, from_index+2};
+                for (int i = 0; i < 2; i++) {
+                    if (is_castle_possible(color, bitboards, from_index, castle_squares[i], chess_log)) {
+                        valid_moves[nb_moves++] = get_move_value(from_index, castle_squares[i], Castle_Flag);
+                    }
+                }
+            }
+            bit_board king_moves = precomputed_king_attacks[from_index] & king_allowed_squares;
+            while (king_moves) {
+                int to_index = __builtin_ctzll(king_moves);
+                king_moves &= king_moves - 1;
+                if (get_attackers_of_square(color, to_index, pieces_without_king) == 0) {
+                    valid_moves[nb_moves++] = get_move_value(from_index, to_index, No_Flag);
+                }
+            }
             continue;
         }
-        if (!(bitboards[BLACK_PIECES] & (1ULL << from_index)) && game_settings->color_of_player_that_is_playing == BLACK) {
+
+        // where this piece can go without leaving the king attacked
+        bit_board piece_allowed_squares = allowed_squares;
+        if (pinned_pieces & (1ULL << from_index)) {
+            piece_allowed_squares &= pin_lines[from_index];
+        }
+
+        // the pawns
+        if (type_of_piece == PAWN_WHITE || type_of_piece == PAWN_BLACK) {
+            if (is_en_passant_to_look_at) {
+                // the en passant to the left, then to the right
+                int en_passant_squares[2] = {(color == WHITE) ? from_index+7 : from_index-9, (color == WHITE) ? from_index+9 : from_index-7};
+                for (int i = 0; i < 2; i++) {
+                    if (is_en_passant_possible(color, bitboards, from_index, en_passant_squares[i], chess_log) && is_king_safe_after_en_passant(color, king_index, from_index, en_passant_squares[i])) {
+                        valid_moves[nb_moves++] = get_move_value(from_index, en_passant_squares[i], En_Passant_Flag);
+                    }
+                }
+            }
+            bit_board pawn_moves = calculate_pawn_moves_with_blockers(from_index, color, all_pieces) & piece_allowed_squares;
+            while (pawn_moves) {
+                int to_index = __builtin_ctzll(pawn_moves);
+                pawn_moves &= pawn_moves - 1;
+                int to_rank = get_rank(to_index);
+                if (to_rank == 0 || to_rank == 7) {
+                    valid_moves[nb_moves++] = get_move_value(from_index, to_index, Promote_To_Queen_Flag);
+                    if (are_under_promotions_generated) {
+                        valid_moves[nb_moves++] = get_move_value(from_index, to_index, Promote_To_Rook_Flag);
+                        valid_moves[nb_moves++] = get_move_value(from_index, to_index, Promote_To_Bishop_Flag);
+                        valid_moves[nb_moves++] = get_move_value(from_index, to_index, Promote_To_Knight_Flag);
+                    }
+                }
+                else {
+                    bool is_two_up = (to_index - from_index == 16 || from_index - to_index == 16);
+                    valid_moves[nb_moves++] = get_move_value(from_index, to_index, is_two_up ? Pawn_Two_Up_Flag : No_Flag);
+                }
+            }
             continue;
         }
 
-        // getting the type of the piece that will be moved
-        int type_of_piece = get_type_of_piece(bitboards, from_index);
-
-        // faster to have an early exit if there is no piece on the square
-        if (type_of_piece == NOTHING) {
-            continue;
+        // the other pieces, the queen moves like a rook then like a bishop
+        bit_board piece_moves[2] = {Empty_Bitboard_mask, Empty_Bitboard_mask};
+        switch (type_of_piece) {
+            case KNIGHT_WHITE: case KNIGHT_BLACK:
+                piece_moves[0] = precomputed_knight_attacks[from_index];
+                break;
+            case ROOK_WHITE: case ROOK_BLACK:
+                piece_moves[0] = calculate_rook_attacks_with_blockers(from_index, all_pieces);
+                break;
+            case BISHOP_WHITE: case BISHOP_BLACK:
+                piece_moves[0] = calculate_bishop_attacks_with_blockers(from_index, all_pieces);
+                break;
+            default:
+                piece_moves[0] = calculate_rook_attacks_with_blockers(from_index, all_pieces);
+                piece_moves[1] = calculate_bishop_attacks_with_blockers(from_index, all_pieces);
+                break;
         }
-
-        // looking for en passant or castle moves
-        if (game_settings->color_of_player_that_is_playing == WHITE) {
-            // if a left en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(WHITE, bitboards, from_index, from_index+7, chess_log)) {
-                int to_index = from_index+7;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_BLACK;
-                // adding into a move value the information of the move                    
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log 
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function 
-                make_move(from_index, to_index, flag, PAWN_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-            // if a right en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(WHITE, bitboards, from_index, from_index+9, chess_log)) {
-                int to_index = from_index+9;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_BLACK;
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-            // looking for castle moves
-            if (from_index == 4) {
-                // if a queen side castle is possible, we add it to the valid moves
-                if (is_castle_possible(WHITE, bitboards, 4, 2, chess_log)) {
-                    int to_index = 2;
-                    int flag = Castle_Flag;
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // there is no need to simulate since we checked everything before in the is_castle_possible function
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-                // if a king side castle is possible, we add it to the valid moves
-                if (is_castle_possible(WHITE, bitboards, 4, 6, chess_log)) {
-                    int to_index = 6;
-                    int flag = Castle_Flag;
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // there is no need to simulate since we checked everything before in the is_castle_possible function
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        else if (game_settings->color_of_player_that_is_playing == BLACK) {
-            // if a left en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(BLACK, bitboards, from_index, from_index-9, chess_log)) {
-                int to_index = from_index-9;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_WHITE;
-                // adding into a move value the information of the move                    
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log 
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function 
-                make_move(from_index, to_index, flag, PAWN_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-            // if a right en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(BLACK, bitboards, from_index, from_index-7, chess_log)) {
-                int to_index = from_index-7;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_WHITE;
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-            // looking for castle moves
-            if (from_index == 60) {
-                // if a queen side castle is possible, we add it to the valid moves
-                if (is_castle_possible(BLACK, bitboards, 60, 58, chess_log)) {
-                    int to_index = 58;
-                    int flag = Castle_Flag;
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // there is no need to simulate since we checked everything before in the is_castle_possible function
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-                // if a king side castle is possible, we add it to the valid moves
-                if (is_castle_possible(BLACK, bitboards, 60, 62, chess_log)) {
-                    int to_index = 62;
-                    int flag = Castle_Flag;
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // there is no need to simulate since we checked everything before in the is_castle_possible function
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-
-        // if the piece is a white pawn 
-        if (type_of_piece == PAWN_WHITE) {
-            bit_board white_pawn_moves = calculate_pawn_moves_with_blockers(from_index, WHITE, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-            // getting all to indexes where the pawn can go
-            while (white_pawn_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(white_pawn_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;      
-                // Clear the least significant '1' bit
-                white_pawn_moves &= white_pawn_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                if (has_pawn_moved_two_squares(WHITE, bitboards, from_index, to_index)) {
-                    flag = Pawn_Two_Up_Flag;
-                }
-                else if (is_promotion_possible(WHITE, bitboards, from_index, to_index)) {
-                    flag = Promote_To_Queen_Flag;
-                }
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(WHITE, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_WHITE);
-                if (flag == Promote_To_Queen_Flag) {
-                    // the AI will always promote to a queen
-                    add_flag_to_move(&chess_log->moves[chess_log->actual_size-1]->move_value, Promote_To_Queen_Flag);
-                    bitboards[QUEEN_WHITE] |= (1ULL << to_index);
-                    bitboards[PAWN_WHITE] &= ~(1ULL << to_index);
-                }
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                    // the same move with the other promotions (the pawn moves the same way, so the move is as legal as the promotion to a queen)
-                    if (flag == Promote_To_Queen_Flag && are_under_promotions_generated) {
-                        valid_moves = add_under_promotions(valid_moves, nb_moves, from_index, to_index);
-                        if (valid_moves == NULL) {
-                            return NULL;
-                        }
-                    }
-                }
-            }
-        }
-        // if the piece is a black pawn
-        else if (type_of_piece == PAWN_BLACK) {
-            bit_board black_pawn_moves = calculate_pawn_moves_with_blockers(from_index, BLACK, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-            // getting all to indexes where the pawn can go
-            while (black_pawn_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(black_pawn_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                black_pawn_moves &= black_pawn_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                if (has_pawn_moved_two_squares(BLACK, bitboards, from_index, to_index)) {
-                    flag = Pawn_Two_Up_Flag;
-                }
-                else if (is_promotion_possible(BLACK, bitboards, from_index, to_index)) {
-                    flag = Promote_To_Queen_Flag;
-                }
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(BLACK, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_BLACK);
-                if (flag == Promote_To_Queen_Flag) {
-                    // the AI will always promote to a queen
-                    add_flag_to_move(&chess_log->moves[chess_log->actual_size-1]->move_value, Promote_To_Queen_Flag);
-                    bitboards[QUEEN_BLACK] |= (1ULL << to_index);
-                    bitboards[PAWN_BLACK] &= ~(1ULL << to_index);
-                }
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                    // the same move with the other promotions (the pawn moves the same way, so the move is as legal as the promotion to a queen)
-                    if (flag == Promote_To_Queen_Flag && are_under_promotions_generated) {
-                        valid_moves = add_under_promotions(valid_moves, nb_moves, from_index, to_index);
-                        if (valid_moves == NULL) {
-                            return NULL;
-                        }
-                    }
-                }
-            }
-        }
-        // if the piece is a white knight
-        else if (type_of_piece == KNIGHT_WHITE) {
-            bit_board white_knight_moves = precomputed_knight_attacks[from_index];
-            // getting all to indexes where the knight can go
-            while (white_knight_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(white_knight_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                white_knight_moves &= white_knight_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(WHITE, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KNIGHT_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        // if the piece is a black knight 
-        else if (type_of_piece == KNIGHT_BLACK) {
-            bit_board black_knight_moves = precomputed_knight_attacks[from_index];
-            // getting all to indexes where the knight can go
-            while (black_knight_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(black_knight_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                black_knight_moves &= black_knight_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(BLACK, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KNIGHT_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-       // if the piece is a sliding piece
-        else if (type_of_piece == ROOK_WHITE || type_of_piece == BISHOP_WHITE || type_of_piece == QUEEN_WHITE) {
-            // if the piece is a white rook or a white queen 
-            if (type_of_piece == ROOK_WHITE || type_of_piece == QUEEN_WHITE) {
-                bit_board white_rook_moves = calculate_rook_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the rook can go
-                while (white_rook_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(white_rook_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    white_rook_moves &= white_rook_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(WHITE, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == ROOK_WHITE) ? ROOK_WHITE : QUEEN_WHITE);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-              // if the piece is a white bishop or a white queen 
-            if (type_of_piece == BISHOP_WHITE || type_of_piece == QUEEN_WHITE) {
-                bit_board white_bishop_moves = calculate_bishop_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the bishop can go
-                while (white_bishop_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(white_bishop_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    white_bishop_moves &= white_bishop_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(WHITE, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == BISHOP_WHITE) ? BISHOP_WHITE : QUEEN_WHITE);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-        }
-        else if (type_of_piece == ROOK_BLACK || type_of_piece == BISHOP_BLACK || type_of_piece == QUEEN_BLACK) {
-            // if the piece is a black rook or a black queen 
-            if (type_of_piece == ROOK_BLACK || type_of_piece == QUEEN_BLACK) {
-                bit_board black_rook_moves = calculate_rook_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the rook can go
-                while (black_rook_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(black_rook_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    black_rook_moves &= black_rook_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(BLACK, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == ROOK_BLACK) ? ROOK_BLACK : QUEEN_BLACK);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-            // if the piece is a black bishop or a black queen 
-            if (type_of_piece == BISHOP_BLACK || type_of_piece == QUEEN_BLACK) {
-                bit_board black_bishop_moves = calculate_bishop_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the bishop can go
-                while (black_bishop_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(black_bishop_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    black_bishop_moves &= black_bishop_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(BLACK, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == BISHOP_BLACK) ? BISHOP_BLACK : QUEEN_BLACK);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-        }
-        // if the piece is a white king 
-        else if (type_of_piece == KING_WHITE) {
-            bit_board white_king_moves = precomputed_king_attacks[from_index];
-            // getting all to indexes where the king can go
-            while (white_king_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(white_king_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                white_king_moves &= white_king_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(WHITE, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KING_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        // if the piece is a black king 
-        else if (type_of_piece == KING_BLACK) {
-            bit_board black_king_moves = precomputed_king_attacks[from_index];
-            // getting all to indexes where the king can go
-            while (black_king_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(black_king_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                black_king_moves &= black_king_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(BLACK, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KING_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
+        for (int i = 0; i < 2; i++) {
+            bit_board moves_left = piece_moves[i] & piece_allowed_squares;
+            while (moves_left) {
+                int to_index = __builtin_ctzll(moves_left);
+                moves_left &= moves_left - 1;
+                valid_moves[nb_moves++] = get_move_value(from_index, to_index, No_Flag);
             }
         }
     }
 
-    // returning the valid moves array
-    return valid_moves;
+    return nb_moves;
 
 }
 
 
-move* generate_all_possible_moves_that_capture(int* nb_moves) {
+int generate_all_possible_moves(move* valid_moves) {
 
-    // putting back the number of moves to 0
-    *nb_moves = 0;
-    // creating the valid moves array
-    move* valid_moves = (move*) malloc(sizeof(move) * max_size_valid_moves_array);
-    // looking for malloc errors
-    if (valid_moves == NULL) {
-        printf("Error: not enough memory to allocate the valid moves array\n");
-        return NULL;
-    }
+    return generate_legal_moves(valid_moves, false);
 
-    // an en passant is only possible right after a pawn of the opponent moved two squares, so we look at it once for all the pieces
-    bool is_en_passant_to_look_at = (chess_log->actual_size > 0 && get_flag(chess_log->moves[chess_log->actual_size-1]->move_value) == Pawn_Two_Up_Flag);
+}
 
-    // going through all the from and to index to check if there is a possible move
-    for (int from_index = 0; from_index < NUMBER_SQUARES; from_index++) {
 
-        // if there is not a piece of the color that is playing on from_index, we don't need to check the possible moves
-        if (!(bitboards[WHITE_PIECES] & (1ULL << from_index)) && game_settings->color_of_player_that_is_playing == WHITE) {
-            continue;
-        }
-        if (!(bitboards[BLACK_PIECES] & (1ULL << from_index)) && game_settings->color_of_player_that_is_playing == BLACK) {
-            continue;
-        }
+int generate_all_possible_moves_that_capture(move* valid_moves) {
 
-        // getting the type of the piece that will be moved
-        int type_of_piece = get_type_of_piece(bitboards, from_index);
-
-        // faster to have an early exit if there is no piece on the square
-        if (type_of_piece == NOTHING) {
-            continue;
-        }
-
-        // looking for en passant or castle moves
-        if (game_settings->color_of_player_that_is_playing == WHITE) {
-            // if a left en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(WHITE, bitboards, from_index, from_index+7, chess_log)) {
-                int to_index = from_index+7;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_BLACK;
-                // adding into a move value the information of the move                    
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log 
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function 
-                make_move(from_index, to_index, flag, PAWN_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-            // if a right en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(WHITE, bitboards, from_index, from_index+9, chess_log)) {
-                int to_index = from_index+9;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_BLACK;
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        else if (game_settings->color_of_player_that_is_playing == BLACK) {
-            // if a left en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(BLACK, bitboards, from_index, from_index-9, chess_log)) {
-                int to_index = from_index-9;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_WHITE;
-                // adding into a move value the information of the move                    
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log 
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function 
-                make_move(from_index, to_index, flag, PAWN_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-            // if a right en passant is possible, we simulate the move and add it to the valid moves if the player is not in check after the move
-            if (is_en_passant_to_look_at && is_en_passant_possible(BLACK, bitboards, from_index, from_index-7, chess_log)) {
-                int to_index = from_index-7;
-                int flag = En_Passant_Flag;
-                int piece_taken_type = PAWN_WHITE;
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        // if the piece is a white pawn 
-        if (type_of_piece == PAWN_WHITE) {
-            bit_board white_pawn_moves = calculate_pawn_moves_with_blockers(from_index, WHITE, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-            // getting all to indexes where the pawn can go
-            while (white_pawn_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(white_pawn_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                white_pawn_moves &= white_pawn_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                if (has_pawn_moved_two_squares(WHITE, bitboards, from_index, to_index)) {
-                    flag = Pawn_Two_Up_Flag;
-                }
-                else if (is_promotion_possible(WHITE, bitboards, from_index, to_index)) {
-                    flag = Promote_To_Queen_Flag;
-                }
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(WHITE, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_WHITE);
-                if (flag == Promote_To_Queen_Flag) {
-                    // the AI will always promote to a queen
-                    add_flag_to_move(&chess_log->moves[chess_log->actual_size-1]->move_value, Promote_To_Queen_Flag);
-                    bitboards[QUEEN_WHITE] |= (1ULL << to_index);
-                    bitboards[PAWN_WHITE] &= ~(1ULL << to_index);
-                }
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1 && piece_taken_type != NOTHING) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                    // the same move with the other promotions (the pawn moves the same way, so the move is as legal as the promotion to a queen)
-                    if (flag == Promote_To_Queen_Flag && are_under_promotions_generated) {
-                        valid_moves = add_under_promotions(valid_moves, nb_moves, from_index, to_index);
-                        if (valid_moves == NULL) {
-                            return NULL;
-                        }
-                    }
-                }
-            }
-        }
-        // if the piece is a black pawn
-        else if (type_of_piece == PAWN_BLACK) {
-            bit_board black_pawn_moves = calculate_pawn_moves_with_blockers(from_index, BLACK, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-            // getting all to indexes where the pawn can go
-            while (black_pawn_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(black_pawn_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                black_pawn_moves &= black_pawn_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                if (has_pawn_moved_two_squares(BLACK, bitboards, from_index, to_index)) {
-                    flag = Pawn_Two_Up_Flag;
-                }
-                else if (is_promotion_possible(BLACK, bitboards, from_index, to_index)) {
-                    flag = Promote_To_Queen_Flag;
-                }
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(BLACK, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, PAWN_BLACK);
-                if (flag == Promote_To_Queen_Flag) {
-                    // the AI will always promote to a queen
-                    add_flag_to_move(&chess_log->moves[chess_log->actual_size-1]->move_value, Promote_To_Queen_Flag);
-                    bitboards[QUEEN_BLACK] |= (1ULL << to_index);
-                    bitboards[PAWN_BLACK] &= ~(1ULL << to_index);
-                }
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1 && piece_taken_type != NOTHING) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                    // the same move with the other promotions (the pawn moves the same way, so the move is as legal as the promotion to a queen)
-                    if (flag == Promote_To_Queen_Flag && are_under_promotions_generated) {
-                        valid_moves = add_under_promotions(valid_moves, nb_moves, from_index, to_index);
-                        if (valid_moves == NULL) {
-                            return NULL;
-                        }
-                    }
-                }
-            }
-        }
-        // if the piece is a white knight
-        else if (type_of_piece == KNIGHT_WHITE) {
-            bit_board white_knight_moves = precomputed_knight_attacks[from_index];
-            // getting all to indexes where the knight can go
-            while (white_knight_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(white_knight_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                white_knight_moves &= white_knight_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(WHITE, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KNIGHT_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1 && piece_taken_type != NOTHING) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        // if the piece is a black knight 
-        else if (type_of_piece == KNIGHT_BLACK) {
-            bit_board black_knight_moves = precomputed_knight_attacks[from_index];
-            // getting all to indexes where the knight can go
-            while (black_knight_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(black_knight_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                black_knight_moves &= black_knight_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(BLACK, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KNIGHT_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1 && piece_taken_type != NOTHING) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        // if the piece is a sliding piece
-        else if (type_of_piece == ROOK_WHITE || type_of_piece == BISHOP_WHITE || type_of_piece == QUEEN_WHITE) {
-            // if the piece is a white rook or a white queen 
-            if (type_of_piece == ROOK_WHITE || type_of_piece == QUEEN_WHITE) {
-                bit_board white_rook_moves = calculate_rook_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the rook can go
-                while (white_rook_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(white_rook_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    white_rook_moves &= white_rook_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(WHITE, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == ROOK_WHITE) ? ROOK_WHITE : QUEEN_WHITE);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1 && piece_taken_type != NOTHING) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-              // if the piece is a white bishop or a white queen 
-            if (type_of_piece == BISHOP_WHITE || type_of_piece == QUEEN_WHITE) {
-                bit_board white_bishop_moves = calculate_bishop_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the bishop can go
-                while (white_bishop_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(white_bishop_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    white_bishop_moves &= white_bishop_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(WHITE, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == BISHOP_WHITE) ? BISHOP_WHITE : QUEEN_WHITE);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1 && piece_taken_type != NOTHING) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-        }
-        else if (type_of_piece == ROOK_BLACK || type_of_piece == BISHOP_BLACK || type_of_piece == QUEEN_BLACK) {
-            // if the piece is a black rook or a black queen 
-            if (type_of_piece == ROOK_BLACK || type_of_piece == QUEEN_BLACK) {
-                bit_board black_rook_moves = calculate_rook_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the rook can go
-                while (black_rook_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(black_rook_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    black_rook_moves &= black_rook_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(BLACK, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == ROOK_BLACK) ? ROOK_BLACK : QUEEN_BLACK);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1 && piece_taken_type != NOTHING) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-            // if the piece is a black bishop or a black queen 
-            if (type_of_piece == BISHOP_BLACK || type_of_piece == QUEEN_BLACK) {
-                bit_board black_bishop_moves = calculate_bishop_attacks_with_blockers(from_index, bitboards[WHITE_PIECES] | bitboards[BLACK_PIECES]);
-                // getting all to indexes where the bishop can go
-                while (black_bishop_moves) {
-                    // Get the index of the least significant bit that is set
-                    int to_index = __builtin_ctzll(black_bishop_moves);
-                    int flag = No_Flag;
-                    int piece_taken_type = NOTHING;
-                    // Clear the least significant '1' bit
-                    black_bishop_moves &= black_bishop_moves - 1;
-                    // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                    if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                        continue;
-                    }
-                    // we now can simulate each moves and check if the player is not in check after the move
-                    // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                    if (will_capture(BLACK, bitboards, to_index)) {
-                        piece_taken_type = get_type_of_piece(bitboards, to_index);
-                    }
-                    // adding into a move value the information of the move
-                    int move_value = get_move_value(from_index, to_index, flag);
-                    // udpate the first part of the log
-                    update_log(move_value, piece_taken_type);
-                    // all put in a make move function
-                    make_move(from_index, to_index, flag, (type_of_piece == BISHOP_BLACK) ? BISHOP_BLACK : QUEEN_BLACK);
-                    // updating the log with all the castle related information
-                    update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                    // changing the player that is playing for the next turn if the move was done
-                    change_player_that_is_playing();
-                    // getting the check state after the move
-                    int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                    // undo the last move made
-                    undo_last_move_AI();
-                    // if the player is not in check after the move, then there is a possible move
-                    if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1 && piece_taken_type != NOTHING) {
-                        // reallocating the valid moves array if needed
-                        if (*nb_moves >= max_size_valid_moves_array) {
-                            valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                            // looking for realloc errors
-                            if (valid_moves == NULL) {
-                                printf("Error: not enough memory to reallocate the valid moves array\n");
-                                return NULL;
-                            }
-                        }
-                        // incrementing the number of moves
-                        valid_moves[*nb_moves] = move_value;
-                        (*nb_moves)++;
-                    }
-                }
-            }
-        }
-        // if the piece is a white king 
-        else if (type_of_piece == KING_WHITE) {
-            bit_board white_king_moves = precomputed_king_attacks[from_index];
-            // getting all to indexes where the king can go
-            while (white_king_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(white_king_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                white_king_moves &= white_king_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[WHITE_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(WHITE, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KING_WHITE);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, BLACK);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(WHITE, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, WHITE) != -1 && piece_taken_type != NOTHING) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-        // if the piece is a black king 
-        else if (type_of_piece == KING_BLACK) {
-            bit_board black_king_moves = precomputed_king_attacks[from_index];
-            // getting all to indexes where the king can go
-            while (black_king_moves) {
-                // Get the index of the least significant bit that is set
-                int to_index = __builtin_ctzll(black_king_moves);
-                int flag = No_Flag;
-                int piece_taken_type = NOTHING;
-                // Clear the least significant '1' bit
-                black_king_moves &= black_king_moves - 1;
-                // if there is a piece of the same color at the to_index, we don't need to check the possible moves
-                if ((bitboards[BLACK_PIECES] & (1ULL << to_index))) {
-                    continue;
-                }
-                // we now can simulate each moves and check if the player is not in check after the move
-                // if the move is a capture, we need to know if it's a capture, to play the sound of the capture (not needed when we will consider the AI move as a useful part)
-                if (will_capture(BLACK, bitboards, to_index)) {
-                    piece_taken_type = get_type_of_piece(bitboards, to_index);
-                }
-                // adding into a move value the information of the move
-                int move_value = get_move_value(from_index, to_index, flag);
-                // udpate the first part of the log
-                update_log(move_value, piece_taken_type);
-                // all put in a make move function
-                make_move(from_index, to_index, flag, KING_BLACK);
-                // updating the log with all the castle related information
-                update_castle_state_in_log(from_index, to_index, flag, WHITE);
-                // changing the player that is playing for the next turn if the move was done
-                change_player_that_is_playing();
-                // getting the check state after the move
-                int check_state_after_move = is_check(BLACK, bitboards, chess_log);
-                // undo the last move made
-                undo_last_move_AI();
-                // if the player is not in check after the move, then there is a possible move
-                if (check_state_after_move == NO_CHECK && get_king_index(bitboards, BLACK) != -1 && piece_taken_type != NOTHING) {
-                    // reallocating the valid moves array if needed
-                    if (*nb_moves >= max_size_valid_moves_array) {
-                        valid_moves = realloc(valid_moves, max_size_valid_moves_array_extended * sizeof(int*));
-                        // looking for realloc errors
-                        if (valid_moves == NULL) {
-                            printf("Error: not enough memory to reallocate the valid moves array\n");
-                            return NULL;
-                        }
-                    }
-                    // incrementing the number of moves
-                    valid_moves[*nb_moves] = move_value;
-                    (*nb_moves)++;
-                }
-            }
-        }
-    
-    }
-
-    // returning the valid moves array
-    return valid_moves;
+    return generate_legal_moves(valid_moves, true);
 
 }
 
@@ -1780,30 +364,20 @@ void make_move_AI(move move_value) {
     // getting the type of the captured piece (wether by an en passant or a normal capture)
     int piece_taken_type = NOTHING;
     if (flag == En_Passant_Flag) {
-        piece_taken_type = get_type_of_piece(bitboards, (game_settings->color_of_player_that_is_playing == WHITE) ? to_index-8 : to_index+8);
+        piece_taken_type = get_type_of_piece((game_settings->color_of_player_that_is_playing == WHITE) ? to_index-8 : to_index+8);
     }
     if (will_capture(game_settings->color_of_player_that_is_playing, bitboards, to_index)) {
-        piece_taken_type = get_type_of_piece(bitboards, to_index);
+        piece_taken_type = get_type_of_piece(to_index);
     }
-
-    // getting the type of piece that will be moved
-    int type_move_legal_attacking = get_type_of_piece(bitboards, from_index);
 
     // udpate the first part of the log and the captured piece and score 
     update_log(move_value, piece_taken_type);
     // all put in a make move function
-    make_move(from_index, to_index, flag, type_move_legal_attacking);
+    make_move(from_index, to_index, flag);
     if (is_pawn_promotion_happening) {
         // the pawn is replaced by the piece chosen in the flag of the move (the AI itself always promotes to a queen)
-        int promoted_piece_type = get_type_of_promoted_piece(flag, game_settings->color_of_player_that_is_playing);
-        if (game_settings->color_of_player_that_is_playing == WHITE) {
-            bitboards[promoted_piece_type] |= (1ULL << to_index);
-            bitboards[PAWN_WHITE] &= ~(1ULL << to_index);
-        }
-        else if (game_settings->color_of_player_that_is_playing == BLACK) {
-            bitboards[promoted_piece_type] |= (1ULL << to_index);
-            bitboards[PAWN_BLACK] &= ~(1ULL << to_index);
-        }
+        remove_piece(to_index);
+        put_piece(get_type_of_promoted_piece(flag, game_settings->color_of_player_that_is_playing), to_index);
     }
     // updating the log with all the castle related information
     update_castle_state_in_log(from_index, to_index, flag, 1-game_settings->color_of_player_that_is_playing);
@@ -1820,78 +394,8 @@ void undo_last_move_AI() {
         return;
     }
 
-    // getting the information of the last move
-    int from = get_from_square(chess_log->moves[chess_log->actual_size-1]->move_value);
-    int to = get_to_square(chess_log->moves[chess_log->actual_size-1]->move_value);
-    int flag = get_flag(chess_log->moves[chess_log->actual_size-1]->move_value);
-    int moved_piece_type = get_type_of_piece(bitboards, to);
-    // if there has been a promotion, we need to remove the piece that has been promoted, so we change back the type to a pawn
-    if (is_promotion_flag(flag)) {
-        bitboards[moved_piece_type] &= ~(1ULL << to);
-        if (game_settings->color_of_player_that_is_playing == WHITE) {
-            moved_piece_type = PAWN_BLACK;
-        }
-        else if (game_settings->color_of_player_that_is_playing == BLACK) {
-            moved_piece_type = PAWN_WHITE;
-        }
-    }
-    int captured_piece_type = chess_log->moves[chess_log->actual_size-1]->captured_piece_type;
-    // making the move in the opposite way
-    move_piece(moved_piece_type, 1-game_settings->color_of_player_that_is_playing, to, from);
-    // if there has been a capture, we need to put back the piece that has been taken (normal capture or en passant)
-    if (captured_piece_type != NOTHING) {
-        // since the move has been made, we return the piece of the player that is playing now, so the on that was not playing before
-        if (flag == En_Passant_Flag) {
-            // we put back the pawn that has been taken
-            if (game_settings->color_of_player_that_is_playing == WHITE) {
-                bitboards[PAWN_WHITE] |= (1ULL << (to+8));
-                bitboards[WHITE_PIECES] |= (1ULL << (to+8));
-            }
-            else if (game_settings->color_of_player_that_is_playing == BLACK) {
-                bitboards[PAWN_BLACK] |= (1ULL << (to-8));
-                bitboards[BLACK_PIECES] |= (1ULL << (to-8));
-            }
-        }
-        else {
-            // we put back the piece that has been taken
-            bitboards[captured_piece_type] |= (1ULL << to);
-
-            if (game_settings->color_of_player_that_is_playing == WHITE) {
-                bitboards[WHITE_PIECES] |= (1ULL << to);
-            }
-            else if (game_settings->color_of_player_that_is_playing == BLACK) {
-                bitboards[BLACK_PIECES] |= (1ULL << to);
-            }
-        }
-    }
-    // if there has been a castle, we need to undo the castle that has been done
-    if (flag == Castle_Flag) {
-        // putting back the rook that has been moved
-        if (from == 4 && to == 6) {
-            bitboards[ROOK_WHITE] &= ~(1ULL << 5);
-            bitboards[ROOK_WHITE] |= (1ULL << 7);
-            bitboards[WHITE_PIECES] &= ~(1ULL << 5);
-            bitboards[WHITE_PIECES] |= (1ULL << 7);
-        }
-        else if (from == 4 && to == 2) {
-            bitboards[ROOK_WHITE] &= ~(1ULL << 3);
-            bitboards[ROOK_WHITE] |= (1ULL << 0);
-            bitboards[WHITE_PIECES] &= ~(1ULL << 3);
-            bitboards[WHITE_PIECES] |= (1ULL << 0);
-        }
-        else if (from == 60 && to == 62) {
-            bitboards[ROOK_BLACK] &= ~(1ULL << 61);
-            bitboards[ROOK_BLACK] |= (1ULL << 63);
-            bitboards[BLACK_PIECES] &= ~(1ULL << 61);
-            bitboards[BLACK_PIECES] |= (1ULL << 63);
-        }
-        else if (from == 60 && to == 58) {
-            bitboards[ROOK_BLACK] &= ~(1ULL << 59);
-            bitboards[ROOK_BLACK] |= (1ULL << 56);
-            bitboards[BLACK_PIECES] &= ~(1ULL << 59);
-            bitboards[BLACK_PIECES] |= (1ULL << 56);
-        }
-    }
+    // putting the pieces back on the board
+    undo_move_on_board(chess_log->moves[chess_log->actual_size-1]);
 
     // we remove the last move from the log
     remove_last_move_from_log();

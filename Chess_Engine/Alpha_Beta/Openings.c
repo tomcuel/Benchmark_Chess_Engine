@@ -49,8 +49,8 @@ static bool is_from_to_playable(int from_square, int to_square){
     if (from_square < 0 || from_square > 63 || to_square < 0 || to_square > 63){
         return false;
     }
-    int nb_moves = 0;
-    move* valid_moves = generate_all_possible_moves(&nb_moves);
+    move valid_moves[max_size_valid_moves_array];
+    int nb_moves = generate_all_possible_moves(valid_moves);
     bool is_playable = false;
     for (int i = 0; i < nb_moves; i++){
         if (get_from_square(valid_moves[i]) == from_square && get_to_square(valid_moves[i]) == to_square){
@@ -58,7 +58,6 @@ static bool is_from_to_playable(int from_square, int to_square){
             break;
         }
     }
-    free(valid_moves);
     return is_playable;
 
 }

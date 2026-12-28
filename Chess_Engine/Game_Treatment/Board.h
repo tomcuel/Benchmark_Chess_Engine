@@ -28,11 +28,14 @@
  * reset_bitboards : Function to reset the bitboards of the game to the initial position
  * destroy_bitboards : Function to free the memory of the bitboards of the game
  * 
- * move_piece : Function to make a move on the board
- * clear_piece : Function to clear a piece on the board
+ * update_squares_from_bitboards : Function to fill the content of the squares from the bitboards
+ * put_piece : Function to put a piece on an empty square
+ * remove_piece : Function to remove the piece of a square
+ * move_piece : Function to move a piece to an empty square
  * move_rook_during_castle : Function to make the move of the rook during a castle (that we know is happening)
- * clear_piece_during_en_passant : Function to clear the piece during an en passant since it's not the same as a normal capture
+ * undo_rook_move_during_castle : Function to put back the rook when a castle is undone
  * make_move : Function to make a move on the board (uses all the previous functions to make the move)
+ * undo_move_on_board : Function to put the pieces back where they were before a move
  * 
  * update_score : Function to calculate the score and update it in the structure that represents the captured pieces and the score
  * update_captured_piece_and_score : Function to update the captured piece and the score
@@ -75,6 +78,13 @@ typedef struct Captured_Pieces_and_Score {
 // Declares the bitboards as extern so they can be accessed in other files
 /////////////////////////////////////////////////////////////////////////////////////
 extern bit_board* bitboards;
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// The sum of the piece square tables of the knights, bishops, rooks and queens of each color, kept up to date by put_piece and remove_piece
+// (the pawns and the kings aren't in it : their score also depends on the phase of the game, so it's calculated by the evaluation)
+/////////////////////////////////////////////////////////////////////////////////////
+extern int piece_square_scores[2]; // [color]
 
 
 /////////////////////////////////////////////////////////////////////////////////////
@@ -130,56 +140,79 @@ void destroy_bitboards();
 
 
 /////////////////////////////////////////////////////////////////////////////////////
-// Function to make a move on the board (it make the move by changing the piece of position "from" to position "to", but also all the pieces of the same color)
+// Function to fill the content of the squares and the piece square scores from the bitboards
+// (needed each time the bitboards are set directly, without put_piece and remove_piece)
+/////////////////////////////////////////////////////////////////////////////////////
+void update_squares_from_bitboards();
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// Function to put a piece on an empty square (every change of the board goes through it and remove_piece, so the bitboards and the content of the squares always agree)
 /**
- * @param type_piece : the type of the piece that is moving
- * @param color : the color of the piece that is moving
+ * @param type_piece : the type of the piece (PAWN_WHITE, ..., KING_BLACK)
+ * @param square : the square where the piece is put
+**/
+/////////////////////////////////////////////////////////////////////////////////////
+void put_piece(int type_piece, int square);
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// Function to remove the piece of a square (nothing happens if the square is empty)
+/**
+ * @param square : the square of the piece
+**/
+/////////////////////////////////////////////////////////////////////////////////////
+void remove_piece(int square);
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// Function to move a piece to an empty square
+/**
  * @param from : the position of the piece that is moving
  * @param to : the position where the piece is moving
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-void move_piece(int type_piece, int color, int from, int to);
-
-
-/////////////////////////////////////////////////////////////////////////////////////
-// Function to clear a piece on the board (it clear the piece of position "to", but also all the pieces of the opposite color of the one playing)
-/**
- * @param to : the position where the piece is moving
- * @param color : the color of the piece that is moving
-**/
-/////////////////////////////////////////////////////////////////////////////////////
-void clear_piece(int to, int color);
+void move_piece(int from, int to);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
 // Function to make the move of the rook during a castle (that we know is happening)
 /**
- * @param from : the position of the piece that is moving
- * @param to : the position where the piece is moving
+ * @param from : the position of the king before the castle
+ * @param to : the position of the king after the castle
 **/
 /////////////////////////////////////////////////////////////////////////////////////
 void move_rook_during_castle(int from, int to);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
-// Function to clear the piece during an en passant since it's not the same as a normal capture
+// Function to put back the rook when a castle is undone
 /**
- * @param to : the position where the piece is moving
+ * @param from : the position of the king before the castle
+ * @param to : the position of the king after the castle
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-void clear_piece_during_en_passant(int to);
+void undo_rook_move_during_castle(int from, int to);
 
 
 /////////////////////////////////////////////////////////////////////////////////////
-// Function to make a move on the board (uses all the previous functions to make the move)
+// Function to make a move on the board (uses all the previous functions to make the move), the promotion is dealt with by the caller
 /**
  * @param from : the position of the piece that is moving
  * @param to : the position where the piece is moving
  * @param flag : the flag of the move
- * @param type_piece_legal_attacking : the type of the piece that is moving, supposing the move is legal here (PAWN_WHITE, KNIGHT_WHITE, BISHOP_WHITE, ROOK_WHITE, QUEEN_WHITE, KING_WHITE, PAWN_BLACK, KNIGHT_BLACK, BISHOP_BLACK, ROOK_BLACK, QUEEN_BLACK, KING_BLACK)
 **/
 /////////////////////////////////////////////////////////////////////////////////////
-void make_move(int from, int to, int flag, int type_piece_legal_attacking);
+void make_move(int from, int to, int flag);
+
+
+/////////////////////////////////////////////////////////////////////////////////////
+// Function to put the pieces back where they were before a move (only the board : the log and the player that is playing are dealt with by the caller)
+/**
+ * @param last_move : the element of the log of the move to undo
+**/
+/////////////////////////////////////////////////////////////////////////////////////
+void undo_move_on_board(const Log_Element* last_move);
 
 
 /////////////////////////////////////////////////////////////////////////////////////

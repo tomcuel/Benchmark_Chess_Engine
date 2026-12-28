@@ -1,4 +1,5 @@
 #include "Moves_Treatment.h"
+#include "Board.h"
 
 
 bit_board** precomputed_pawn_attacks;
@@ -7,6 +8,8 @@ bit_board* precomputed_knight_attacks;
 bit_board* precomputed_king_attacks;
 bit_board* precomputed_rook_attacks;
 bit_board* precomputed_bishop_attacks;
+int pieces_on_squares[NUMBER_SQUARES];
+bit_board squares_between[NUMBER_SQUARES][NUMBER_SQUARES];
 
 
 void initialize_pawn_attacks() {
@@ -277,18 +280,6 @@ void initialize_bishop_attacks() {
 }
 
 
-void initialize_attacks() {
-    
-    initialize_pawn_attacks();
-    initialize_pawn_moves();
-    initialize_knight_attacks();
-    initialize_king_attacks();
-    initialize_rook_attacks();
-    initialize_bishop_attacks();
-
-}
-
-
 // Function to get the bitboard with only the given square, or an empty one if the square is outside of the board
 // (shifting a 64 bits integer by a negative number or by 64 and more isn't defined in C)
 static inline bit_board square_mask(int square) {
@@ -351,104 +342,174 @@ bit_board calculate_pawn_moves_with_blockers(int pawn_pos, int color_moving, bit
 }
 
 
-bit_board calculate_rook_attacks_with_blockers(int rook_pos, bit_board all_pieces) {
-    
-    // Calculate the full attack bitboard without blockers
-    bit_board full_attack = precomputed_rook_attacks[rook_pos];
+// Magic bitboards : the attacks of a rook or a bishop only depend on the pieces that are on its lines (the blockers)
+// all the possible answers are computed once at the start, then an attack is only one multiplication and one read in a table
+typedef struct Magic {
+    bit_board mask; // the squares where a piece can block (the last square of each line doesn't matter : nothing is behind it)
+    bit_board magic; // the number that turns each set of blockers into an index of the table
+    bit_board* attacks; // the part of the table that belongs to the square
+    int shift; // 64 - the number of squares in the mask
+} Magic;
 
-    // Create a bitboard to store the effective attacks with blockers
-    bit_board effective_attacks = Empty_Bitboard_mask;
+// the sizes are the sum, for the 64 squares, of the number of sets of blockers
+#define ROOK_ATTACKS_TABLE_SIZE 102400
+#define BISHOP_ATTACKS_TABLE_SIZE 5248
+#define MAX_BLOCKERS_SETS 4096 // a rook in a corner has 12 squares in its mask
 
-    // Directions: up, down, left, right
-    int directions[] = {8, -8, 1, -1}; // 8 for up, -8 for down, 1 for right, -1 for left
+static Magic rook_magics[NUMBER_SQUARES];
+static Magic bishop_magics[NUMBER_SQUARES];
+static bit_board rook_attacks_table[ROOK_ATTACKS_TABLE_SIZE];
+static bit_board bishop_attacks_table[BISHOP_ATTACKS_TABLE_SIZE];
 
-    // For each direction
-    for (int dir = 0; dir < 4; dir++) {
-        int current_square = rook_pos; // Start from the rook's position
-        int prev_file = get_file(rook_pos); // Get the file of the current square
-        
-        while (true) {
-            // Move to the next square in the current direction
-            current_square += directions[dir];
-            
-            // Check if we are out of bounds
-            if (current_square < 0 || current_square >= 64) {
-                break; // Out of bounds
+static const int rook_directions[4][2] = {{ 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }}; // rank, file
+static const int bishop_directions[4][2] = {{ 1, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }};
+
+
+// Function to get the attacks of a sliding piece by walking square by square, up to the first piece met (included)
+// it's slow, so it's only used to fill the tables
+static bit_board walk_sliding_attacks(int square, bit_board all_pieces, const int directions[4][2]) {
+
+    bit_board attacks = Empty_Bitboard_mask;
+    for (int i = 0; i < 4; i++) {
+        int rank = get_rank(square) + directions[i][0];
+        int file = get_file(square) + directions[i][1];
+        while (rank >= 0 && rank < 8 && file >= 0 && file < 8) {
+            bit_board current_square = 1ULL << get_index(rank, file);
+            attacks |= current_square;
+            if (all_pieces & current_square) {
+                break;
             }
+            rank += directions[i][0];
+            file += directions[i][1];
+        }
+    }
+    return attacks;
 
-            // For left/right movement, check that the file doesn't wrap around
-            if (directions[dir] == 1 || directions[dir] == -1) {
-                int current_file = get_file(current_square);
-                if (abs(current_file - prev_file) != 1) {
-                    break; // Stop if the file change isn't valid
+}
+
+
+// Function to get a random number with few bits at 1 (the good magic numbers are among them)
+// it has its own sequence, always the same, so the random choices of the opening book aren't changed
+static bit_board get_magic_candidate() {
+
+    static bit_board state = 12914073251461697793ULL; // a start that finds the magic numbers quickly
+    bit_board candidate = Full_Bitboard_mask;
+    for (int i = 0; i < 3; i++) {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        candidate &= state * 2685821657736338717ULL;
+    }
+    return candidate;
+
+}
+
+
+// Function to find the magic number of each square, and to fill the table of the attacks
+static void initialize_magics(Magic* magics, bit_board* table, const bit_board* attacks_on_empty_board, const int directions[4][2]) {
+
+    static bit_board blockers[MAX_BLOCKERS_SETS];
+    static bit_board attacks[MAX_BLOCKERS_SETS];
+    static int last_try[MAX_BLOCKERS_SETS]; // the last try that wrote each index, so the table doesn't need to be emptied between two tries
+    memset(last_try, 0, sizeof(last_try));
+    int current_try = 0;
+
+    for (int square = 0; square < NUMBER_SQUARES; square++) {
+        Magic* magic = &magics[square];
+
+        // the edges of the board don't block anything, except the ones on which the piece already is
+        bit_board first_and_last_ranks = (0xFFULL | (0xFFULL << 56)) & ~(0xFFULL << (8 * get_rank(square)));
+        bit_board first_and_last_files = (File_A_mask | (File_A_mask << 7)) & ~(File_A_mask << get_file(square));
+        magic->mask = attacks_on_empty_board[square] & ~(first_and_last_ranks | first_and_last_files);
+        int nb_blockers_sets = 1 << __builtin_popcountll(magic->mask);
+        magic->shift = 64 - __builtin_popcountll(magic->mask);
+        magic->attacks = table;
+        table += nb_blockers_sets;
+
+        // going through all the sets of blockers of the mask
+        bit_board set = 0;
+        for (int i = 0; i < nb_blockers_sets; i++) {
+            blockers[i] = set;
+            attacks[i] = walk_sliding_attacks(square, set, directions);
+            set = (set - magic->mask) & magic->mask;
+        }
+
+        // trying numbers until one never gives the same index to two sets of blockers with different attacks
+        bool is_magic_found = false;
+        while (!is_magic_found) {
+            magic->magic = get_magic_candidate();
+            current_try++;
+            is_magic_found = true;
+            for (int i = 0; i < nb_blockers_sets; i++) {
+                int index = (int)((blockers[i] * magic->magic) >> magic->shift);
+                if (last_try[index] != current_try) {
+                    last_try[index] = current_try;
+                    magic->attacks[index] = attacks[i];
                 }
-                prev_file = current_file; // Update the previous file for the next iteration
-            }
-
-            // If this square is a blocker, add it to effective attacks and stop in this direction
-            if (all_pieces & (1ULL << current_square)) {
-                effective_attacks |= (1ULL << current_square);
-                break; // Stop scanning in this direction
-            }
-            
-            // If this square is part of the full attack, add it to effective attacks
-            if (full_attack & (1ULL << current_square)) {
-                effective_attacks |= (1ULL << current_square); // Add this square to effective attacks
+                else if (magic->attacks[index] != attacks[i]) {
+                    is_magic_found = false;
+                    break;
+                }
             }
         }
     }
+
+}
+
+
+void initialize_magic_bitboards() {
+
+    initialize_magics(rook_magics, rook_attacks_table, precomputed_rook_attacks, rook_directions);
+    initialize_magics(bishop_magics, bishop_attacks_table, precomputed_bishop_attacks, bishop_directions);
+
+}
+
+
+void initialize_squares_between() {
+
+    for (int a = 0; a < NUMBER_SQUARES; a++) {
+        for (int b = 0; b < NUMBER_SQUARES; b++) {
+            squares_between[a][b] = Empty_Bitboard_mask;
+            // each square is seen from the other one, what they both see is between them
+            if (precomputed_rook_attacks[a] & (1ULL << b)) {
+                squares_between[a][b] = calculate_rook_attacks_with_blockers(a, 1ULL << b) & calculate_rook_attacks_with_blockers(b, 1ULL << a);
+            }
+            else if (precomputed_bishop_attacks[a] & (1ULL << b)) {
+                squares_between[a][b] = calculate_bishop_attacks_with_blockers(a, 1ULL << b) & calculate_bishop_attacks_with_blockers(b, 1ULL << a);
+            }
+        }
+    }
+
+}
+
+
+void initialize_attacks() {
     
-    return effective_attacks;
+    initialize_pawn_attacks();
+    initialize_pawn_moves();
+    initialize_knight_attacks();
+    initialize_king_attacks();
+    initialize_rook_attacks();
+    initialize_bishop_attacks();
+    initialize_magic_bitboards();
+    initialize_squares_between();
+
+}
+
+
+bit_board calculate_rook_attacks_with_blockers(int rook_pos, bit_board all_pieces) {
+
+    const Magic* magic = &rook_magics[rook_pos];
+    return magic->attacks[((all_pieces & magic->mask) * magic->magic) >> magic->shift];
+
 }
 
 
 bit_board calculate_bishop_attacks_with_blockers(int bishop_pos, bit_board all_pieces) {
-    
-    // Calculate the full attack bitboard without blockers
-    bit_board full_attack = precomputed_bishop_attacks[bishop_pos];
 
-    // Create a bitboard to store the effective attacks with blockers
-    bit_board effective_attacks = Empty_Bitboard_mask;
+    const Magic* magic = &bishop_magics[bishop_pos];
+    return magic->attacks[((all_pieces & magic->mask) * magic->magic) >> magic->shift];
 
-    // Directions: top-left, top-right, bottom-left, bottom-right
-    int directions[] = {-9, -7, 7, 9}; // Diagonal movements
-
-    // For each direction
-    for (int dir = 0; dir < 4; dir++) {
-        int current_square = bishop_pos; // Start from the bishop's position
-        int prev_file = get_file(bishop_pos); // Get file of the current square
-        
-        while (true) {
-            // Move to the next square in the current direction
-            current_square += directions[dir];
-
-            // Check if we are out of bounds
-            if (current_square < 0 || current_square >= 64) {
-                break; // Out of bounds
-            }
-            
-            int current_file = get_file(current_square); // Get the file of the new square
-
-            // Check if this square crosses the lateral edge (ensures diagonal movement stays valid)
-            if (abs(current_file - prev_file) != 1) {
-                break; // Crossed file boundary, stop scanning
-            }
-
-            // If the square is part of the full attack, add it to effective attacks
-            if (full_attack & (1ULL << current_square)) {
-                effective_attacks |= (1ULL << current_square); // Add square to effective attacks
-            }
-
-            // Check if this square is a blocker
-            if (all_pieces & (1ULL << current_square)) {
-                break; // Stop scanning in this direction when we hit a blocker
-            }
-
-            prev_file = current_file; // Update previous file
-        }
-    }
-
-    return effective_attacks;
 }
 
 
@@ -588,7 +649,7 @@ int is_legal_move(int attacking_color, const bit_board* bitboard_array, int from
     int file_diff = to_file - from_file;
 
     // get the type of piece that is attacking at the "from" square
-    int piece_type_attacking = get_type_of_piece(bitboard_array, from);
+    int piece_type_attacking = get_type_of_piece(from);
     // if there is no piece at the "from" square, return NOTHING, early exit is easier to avoid calculating other things
     if (piece_type_attacking == NOTHING) {
         return NOTHING;
@@ -686,21 +747,21 @@ int get_king_index(const bit_board* bitboard_array, int color) {
 }
 
 
-bool is_case_threatened(int color, int case_index, const bit_board* bitboard_array, const Log* log) {
+bit_board get_attackers_of_square(int color, int case_index, bit_board all_pieces) {
 
-    // look for en passant (the out of range will be dealt with in the is_en_passant_possible function)
-    if (is_en_passant_possible(BLACK, bitboard_array, case_index, case_index + 7, log)) {
-        return true;
-    }
-    if (is_en_passant_possible(BLACK, bitboard_array, case_index, case_index + 9, log)) {
-        return true;
-    }
-    if (is_en_passant_possible(WHITE, bitboard_array, case_index, case_index - 7, log)) {
-        return true;
-    }
-    if (is_en_passant_possible(WHITE, bitboard_array, case_index, case_index - 9, log)) {
-        return true;
-    }
+    // the first piece of the opponent in the bitboard array
+    const bit_board* opponent = &bitboards[(color == WHITE) ? PAWN_BLACK : PAWN_WHITE];
+    // each type of piece is put on the square : if it reaches a piece of the same type of the opponent, this piece attacks the square
+    return (precomputed_pawn_attacks[color][case_index] & opponent[PAWN_WHITE])
+         | (precomputed_knight_attacks[case_index] & opponent[KNIGHT_WHITE])
+         | (precomputed_king_attacks[case_index] & opponent[KING_WHITE])
+         | (calculate_rook_attacks_with_blockers(case_index, all_pieces) & (opponent[ROOK_WHITE] | opponent[QUEEN_WHITE]))
+         | (calculate_bishop_attacks_with_blockers(case_index, all_pieces) & (opponent[BISHOP_WHITE] | opponent[QUEEN_WHITE]));
+
+}
+
+
+bool is_case_threatened(int color, int case_index, const bit_board* bitboard_array) {
 
     // look for threats from opponent pawns
     bit_board pawn_attacks = precomputed_pawn_attacks[color][case_index];
@@ -742,13 +803,13 @@ bool is_case_threatened(int color, int case_index, const bit_board* bitboard_arr
 }
 
 
-int is_check(int color, const bit_board* bitboard_array, const Log* log) {
+int is_check(int color, const bit_board* bitboard_array) {
 
     // get the index of the king
     int king_index = get_king_index(bitboard_array, color);
 
     // check if the king is threatened
-    if (is_case_threatened(color, king_index, bitboard_array, log)) {
+    if (is_case_threatened(color, king_index, bitboard_array)) {
         return CHECK;
     }
     return NO_CHECK;
@@ -794,13 +855,13 @@ bool is_castle_possible(int color, const bit_board* bitboard_array, int from, in
                 return false;
             }
             // check if the squares between the king and the rook are not threatened, but the king need also not to be threatened
-            if (is_case_threatened(WHITE, 4, bitboard_array, log)) {
+            if (is_case_threatened(WHITE, 4, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(WHITE, 5, bitboard_array, log)) {
+            if (is_case_threatened(WHITE, 5, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(WHITE, 6, bitboard_array, log)) {
+            if (is_case_threatened(WHITE, 6, bitboard_array)) {
                 return false;
             }
             // if all the conditions are met, the castle is possible
@@ -828,13 +889,13 @@ bool is_castle_possible(int color, const bit_board* bitboard_array, int from, in
                 return false;
             }
             // check if the squares between the king and the rook are not threatened, but the king need also not to be threatened
-            if (is_case_threatened(WHITE, 4, bitboard_array, log)) {
+            if (is_case_threatened(WHITE, 4, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(WHITE, 3, bitboard_array, log)) {
+            if (is_case_threatened(WHITE, 3, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(WHITE, 2, bitboard_array, log)) {
+            if (is_case_threatened(WHITE, 2, bitboard_array)) {
                 return false;
             }
             // if all the conditions are met, the castle is possible
@@ -866,13 +927,13 @@ bool is_castle_possible(int color, const bit_board* bitboard_array, int from, in
                 return false;
             }
             // check if the squares between the king and the rook are not threatened, but the king need also not to be threatened
-            if (is_case_threatened(BLACK, 60, bitboard_array, log)) {
+            if (is_case_threatened(BLACK, 60, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(BLACK, 61, bitboard_array, log)) {
+            if (is_case_threatened(BLACK, 61, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(BLACK, 62, bitboard_array, log)) {
+            if (is_case_threatened(BLACK, 62, bitboard_array)) {
                 return false;
             }
             // if all the conditions are met, the castle is possible
@@ -900,13 +961,13 @@ bool is_castle_possible(int color, const bit_board* bitboard_array, int from, in
                 return false;
             }
             // check if the squares between the king and the rook are not threatened, but the king need also not to be threatened
-            if (is_case_threatened(BLACK, 60, bitboard_array, log)) {
+            if (is_case_threatened(BLACK, 60, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(BLACK, 59, bitboard_array, log)) {
+            if (is_case_threatened(BLACK, 59, bitboard_array)) {
                 return false;
             }
-            if (is_case_threatened(BLACK, 58, bitboard_array, log)) {
+            if (is_case_threatened(BLACK, 58, bitboard_array)) {
                 return false;
             }
             // if all the conditions are met, the castle is possible
@@ -1041,27 +1102,9 @@ bool will_capture(int color, const bit_board* bitboard_array, int to) {
 }
 
 
-int get_type_of_piece(const bit_board* bitboard_array, int position_index) {
+int get_type_of_piece(int position_index) {
 
-    // this function is the most called one of the AI search, so we first look at the bitboards with all the pieces of a color :
-    // an empty square is known at once, and for the other ones only the 6 bitboards of the right color are looked at
-    bit_board position_mask = 1ULL << position_index;
-    if (bitboard_array[WHITE_PIECES] & position_mask) {
-        for (int i = PAWN_WHITE; i <= KING_WHITE; i++) {
-            if (bitboard_array[i] & position_mask) {
-                return i;
-            }
-        }
-    }
-    else if (bitboard_array[BLACK_PIECES] & position_mask) {
-        for (int i = PAWN_BLACK; i <= KING_BLACK; i++) {
-            if (bitboard_array[i] & position_mask) {
-                return i;
-            }
-        }
-    }
-
-    // if the position is empty, we return NOTHING
-    return NOTHING;
+    // this function is the most called one of the AI search, so the answer is kept ready for each square
+    return pieces_on_squares[position_index];
 
 }

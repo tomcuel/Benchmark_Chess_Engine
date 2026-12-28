@@ -11,12 +11,7 @@ int castling_bias = 10000;
 void order_moves(bool is_captures_only, move* valid_moves, int nb_moves, move hash_move){
 
     // creating an array to store the scores of the moves
-    int* scores = (int*)malloc(nb_moves*sizeof(int));
-    // looking for malloc errors
-    if(scores == NULL){
-        printf("Error in order_moves : malloc error\n");
-        exit(1);
-    }
+    int scores[max_size_valid_moves_array];
 
     // sorting the moves by their value, depending on some parameters
     for (int i = 0; i < nb_moves; i++){
@@ -45,9 +40,9 @@ void order_moves(bool is_captures_only, move* valid_moves, int nb_moves, move ha
         if (is_capture_happening){
             // the value of the captured piece minus the value of the piece that is moving (positive when we win material even if the piece is taken back)
             int captured_square = (flag == En_Passant_Flag) ? ((game_settings->color_of_player_that_is_playing == WHITE) ? to - 8 : to + 8) : to;
-            int capture_delta = get_value_of_piece(get_type_of_piece(bitboards, captured_square)) - get_value_of_piece(get_type_of_piece(bitboards, from));
+            int capture_delta = get_value_of_piece(get_type_of_piece(captured_square)) - get_value_of_piece(get_type_of_piece(from));
             // looking if the opponent can recapture the piece
-            int recapture_possible = is_case_threatened(game_settings->color_of_player_that_is_playing, to, bitboards, chess_log);
+            int recapture_possible = is_case_threatened(game_settings->color_of_player_that_is_playing, to, bitboards);
             // if the opponent can recapture the piece, we don't want to capture it
             if (recapture_possible){
                 // if the opponent can recapture the piece, we want to capture it only if it's worth more than the piece that is moving
@@ -73,7 +68,7 @@ void order_moves(bool is_captures_only, move* valid_moves, int nb_moves, move ha
                 scores[i] += castling_bias;
             }
             // moving a piece is not a good move if the square is attacked by an opponent piece
-            if (is_case_threatened(game_settings->color_of_player_that_is_playing, to, bitboards, chess_log)){
+            if (is_case_threatened(game_settings->color_of_player_that_is_playing, to, bitboards)){
                 scores[i] -= 25;
             }
         }
@@ -86,9 +81,6 @@ void order_moves(bool is_captures_only, move* valid_moves, int nb_moves, move ha
 
     // sorting the moves by their score
     quick_sort(valid_moves, scores, 0, nb_moves-1);
-
-    // freeing the scores array
-    free(scores);
 
 }
 

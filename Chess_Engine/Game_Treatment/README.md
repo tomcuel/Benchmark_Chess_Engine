@@ -55,7 +55,8 @@ A bitboard is a 64 bits integer _(`bit_board`, a `uint64_t`)_ with one bit per s
 
 * The index of a black piece is the one of the white piece `+ 7`, and `NOTHING` (14) means an empty square
 * The two bitboards with all the pieces of a color are kept up to date at every move. They answer at once to « is this square empty ? » and « is there one of my pieces here ? »
-* `get_type_of_piece` is the most called function of the search : it first looks at these two bitboards, so an empty square is known in one test and the other squares only need the 6 bitboards of the right color
+* `pieces_on_squares` holds the same position the other way around : the type of the piece on each of the 64 squares. `get_type_of_piece`, the most called function of the search, only has to read it
+* `put_piece` and `remove_piece` are the only functions that change the board during a game, so the bitboards, `pieces_on_squares` and `piece_square_scores` _(the piece square tables of the knights, bishops, rooks and queens, for the evaluation)_ always agree. When the bitboards are set directly _(start position, FEN)_, `update_squares_from_bitboards` fills the rest
 
 #### What isn't in the bitboards
 * **The color to play** is in `game_settings`, with two fields that must stay consistent : `color_of_player_that_is_playing` _(WHITE, BLACK)_ and `player_that_is_playing`. `change_player_that_is_playing` changes both
@@ -131,19 +132,25 @@ Other details :
 | `precomputed_bishop_attacks[square]` | the two diagonals, on an empty board |
 
 * **Knight, king and pawn** : one read in the array, then a `&` with the bitboard of the pieces looked for
-* **Rook, bishop and queen** : the pieces in the way have to be taken into account. `calculate_rook_attacks_with_blockers` and `calculate_bishop_attacks_with_blockers` walk in the 4 directions from the square and stop on the first piece met, which is included _(it can be captured)_. The queen uses both. There are no magic bitboards
+* **Rook, bishop and queen** : the pieces in the way have to be taken into account, with **magic bitboards**. For each square, the attacks for every set of blockers are computed once at the start by walking the lines, up to the first piece met, which is included _(it can be captured)_. Then `calculate_rook_attacks_with_blockers` and `calculate_bishop_attacks_with_blockers` keep the blockers with a mask, multiply them by the magic number of the square, and read the answer in the table. The queen uses both. `initialize_magic_bitboards` finds the magic numbers by trying random ones
 * **`is_case_threatened`** answers « is this square attacked by the opponent ? » by putting each type of piece on the square and looking if it reaches an opponent piece of the same type : the pawns, the knights and the king first _(the cheapest)_, then the rook lines and the diagonals
+* **`get_attackers_of_square`** gives all the pieces of the opponent that attack a square, for any set of blockers. The move generation uses it for the checks and for the squares of the king
 * **`is_check`** is `is_case_threatened` on the square of the king
 
 
 ## Move generation
-`generate_all_possible_moves` gives an array with all the **legal** moves of the side to play, and `generate_all_possible_moves_that_capture` only gives the captures, for the quiescence search.
+`generate_all_possible_moves` fills an array with all the **legal** moves of the side to play, and `generate_all_possible_moves_that_capture` only gives the captures, for the quiescence search.
 
 1. Going through the squares that hold a piece of the side to play
 2. The special moves are looked at first : the en passant capture _(only when the last move of the log is a pawn moved two squares)_ and the castle
 3. For the other moves, the arrival squares come from the attacks of the piece _(with the pieces in the way for a pawn, a rook, a bishop and a queen)_, without the squares held by a piece of the same color. They are read one by one from the bitboard with `__builtin_ctzll`
-4. **Each move is then played, `is_check` is called on the king of the side that just played, and the move is undone.** The move is kept only if the king isn't in check. There is no computation of the pinned pieces : this test covers the pins, the checks to answer and the en passant that uncovers the king
-5. The array has 100 moves _(`max_size_valid_moves_array`)_, and is extended to 218 when it's full _(the maximum possible in a chess position)_
+4. **The moves are legal from the start, none is played to be tested.** Three things are computed once for the position :
+    * the pieces that give check : with one check, the other pieces can only capture it or go between it and the king _(`squares_between`)_, with two checks only the king can move
+    * the pinned pieces : a piece alone between its king and a rook, a bishop or a queen of the opponent can only move on this line
+    * the king can only go on the squares that aren't attacked, looked at without the king on the board so it can't step back in the line of the check
+
+    The en passant is tested apart, because two pawns leave their squares at the same time and can uncover the king
+5. The array is given by the caller, on the stack, with 218 places _(`max_size_valid_moves_array`, the maximum possible in a chess position)_
 
 Rules of the special moves :
 * **Castle** _(`is_castle_possible`)_ : the king and the rook haven't moved _(castling rights of the log)_, the squares between them are empty, the king isn't in check and the squares it crosses aren't attacked
@@ -192,7 +199,7 @@ The function returns false when the FEN isn't valid _(a rank that isn't complete
 ## Checking the move generation
 A perft counts all the positions reached at a given depth from a position, and compares the number to the value known for this position. One wrong move anywhere changes the count.
 
-* `./Chess_Engine/UCI/Perft.x` runs 7 reference positions that cover the castlings, the en passant captures, the promotions and the pinned pieces _(28 million positions counted in about one second)_
+* `./Chess_Engine/UCI/Perft.x` runs 7 reference positions that cover the castlings, the en passant captures, the promotions and the pinned pieces _(28 million positions counted in about 0.15 second)_
 * `./Chess_Engine/UCI/Perft.x 3 "<fen>"` gives the count for each first move of a position, to find which move is wrong by comparing with another engine
 * It has to be run after every change in this folder
 
@@ -203,4 +210,3 @@ This check found the bugs of the move generation listed in the [main README](../
 * The AI only generates the promotions to a queen during its search, the other ones are understood when the opponent plays them
 * A position loaded from a FEN doesn't use its last field _(number of the move)_
 * The draw by insufficient material isn't taken into account
-* The move generation is the slowest part of the engine : every candidate move is played and undone to test the check, the rook and bishop attacks are walked square by square, and an array is allocated at every call

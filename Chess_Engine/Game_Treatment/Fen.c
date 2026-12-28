@@ -157,6 +157,7 @@ bool set_position_from_fen(const char* fen) {
     for (int i = 0; i < NUMBER_OF_BIBOARD; i++) {
         bitboards[i] = new_bitboards[i];
     }
+    update_squares_from_bitboards();
     reset_game_state(color_playing);
     // the first element of the log holds the castling rights and the en passant possibility of the position
     chess_log->moves[0]->move_value = previous_move;
