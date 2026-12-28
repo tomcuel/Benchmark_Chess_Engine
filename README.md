@@ -284,7 +284,6 @@ These changes were made after the version 1.2. They only concern the way the eng
 * **How it was measured** : with `./Chess_Engine/UCI/UCI.x bench 6`, on one machine, each line including the changes above it. The perft of the 28 million reference positions went from 1.15 to 0.14 second
 * **How it was checked** : the bench still searches 1 447 455 positions, with the same moves and scores as before at the depths 6 and 8. The old and the new move generation gave the same lists of moves on 1.1 million positions of random games, and the perft and the sanitizers find no error
 * **The cost** : about 70 ms more when the program starts, to compute the tables of the magic bitboards
-* **The Elo gained isn't measured yet** : the results below are the ones of the version 1.2, without these changes
 
 How it works is explained in [Game_Treatment](./Chess_Engine/Game_Treatment/).
 
